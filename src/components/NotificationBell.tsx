@@ -1,9 +1,11 @@
 import { useEffect, useMemo, useState } from "react";
 import { AlertTriangle, Bell, Clock, Target } from "lucide-react";
+import { RecordForm } from "@/components/RecordForm";
 import { Button } from "@/components/ui/button";
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { useFilteredRecords } from "@/lib/use-filtered";
-import { useKpiTargets } from "@/lib/data";
+import { useKpiTargets, type SalesRecord } from "@/lib/data";
 import { debtWarning, formatVND, kpiStatus, netRevenue, outstanding, periodKpi, type Warning } from "@/lib/finance";
 import { cn } from "@/lib/utils";
 
@@ -12,6 +14,7 @@ interface AlertItem {
   kind: "kpi" | "soon" | "overdue";
   title: string;
   detail: string;
+  record?: SalesRecord;
 }
 
 const KIND_ICON = { kpi: Target, soon: Clock, overdue: AlertTriangle } as const;
