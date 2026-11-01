@@ -7,12 +7,12 @@ import { AlertTriangle, CheckCircle2, Clock, Wallet } from "lucide-react";
 import { AnimatedNumber, percentNumber, useChartAnimation } from "@/components/dashboard/animation";
 import { useFilters } from "@/lib/filters";
 import { useFilteredRecords } from "@/lib/use-filtered";
-import { useMe, type SalesRecord } from "@/lib/data";
+import { useMe, useRecords, type SalesRecord } from "@/lib/data";
 import { supabase } from "@/integrations/supabase/client";
 import { RecordForm, type FormValues } from "@/components/RecordForm";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { agingBucket, collected, daysOwed, debtWarning, formatDateVN, formatVND, outstanding, PERIOD_LABELS, remainingDebt } from "@/lib/finance";
+import { agingBucket, collected, dateRangeLabel, daysOwed, inDateRange, debtWarning, formatDateVN, formatVND, outstanding, PERIOD_LABELS, remainingDebt } from "@/lib/finance";
 import { shortMoney } from "@/components/dashboard/ui";
 import { DashboardFrame, DashboardHero, DashboardRing, REVENUE_COLORS, RevenueMetric, RevenueProgress, RevenueSection, Sparkline } from "@/components/dashboard/revenue-ui";
 import { buildTrend } from "@/components/dashboard/trend";
@@ -41,6 +41,7 @@ function DebtDashboard() {
   const { filtered, scope, employees, empMap, today, loading } = useFilteredRecords();
   const { period, sub } = useFilters();
   const { isAdmin } = useMe();
+  const { data: allRecords = [] } = useRecords();
   const [detail, setDetail] = useState<SalesRecord | null>(null);
 
   async function update(v: FormValues) {
@@ -129,16 +130,43 @@ function DebtDashboard() {
       today={today}
       headerAction={
         <ExportReportButton
-          onExport={(format) =>
-            exportDebtReport(format, {
+          onExport={(format, range) => {
+            if (!range) {
+              return exportDebtReport(format, {
+                scopeLabel: scopeLabel ?? "Tất cả nhân viên",
+                periodLabel: PERIOD_LABELS[period],
+                totalDebt: s.debt,
+                totalSoon: s.buckets.soon,
+                totalOverdue: s.buckets.overdue,
+                groups: debtGroups,
+              });
+            }
+            // Khoảng ngày tùy chỉnh: phiếu trong phạm vi nhân viên có ngày phiếu nằm trong khoảng.
+            const ids = new Set(scope.map((e) => e.id));
+            const rows = allRecords.filter((r) => ids.has(r.employee_id) && inDateRange(r.record_date, range) && outstanding(r) > 0);
+            const groups = scope
+              .map((e) => {
+                const byCustomer = new Map<string, { fresh: number; soon: number; overdue: number }>();
+                for (const r of rows.filter((x) => x.employee_id === e.id)) {
+                  const name = r.customer.trim() || r.project.trim() || "Chưa phân loại";
+                  const cell = byCustomer.get(name) ?? { fresh: 0, soon: 0, overdue: 0 };
+                  const w = debtWarning(r, today);
+                  cell[w === "overdue" ? "overdue" : w === "soon" ? "soon" : "fresh"] += outstanding(r);
+                  byCustomer.set(name, cell);
+                }
+                return { employee: e.full_name, rows: [...byCustomer].map(([customer, v]) => ({ customer, ...v })) };
+              })
+              .filter((g) => g.rows.length > 0);
+            const sumBy = (w: string) => rows.filter((r) => debtWarning(r, today) === w).reduce((a, r) => a + outstanding(r), 0);
+            return exportDebtReport(format, {
               scopeLabel: scopeLabel ?? "Tất cả nhân viên",
-              periodLabel: PERIOD_LABELS[period],
-              totalDebt: s.debt,
-              totalSoon: s.buckets.soon,
-              totalOverdue: s.buckets.overdue,
-              groups: debtGroups,
-            })
-          }
+              periodLabel: dateRangeLabel(range),
+              totalDebt: rows.reduce((a, r) => a + outstanding(r), 0),
+              totalSoon: sumBy("soon"),
+              totalOverdue: sumBy("overdue"),
+              groups,
+            });
+          }}
         />
       }
     >
