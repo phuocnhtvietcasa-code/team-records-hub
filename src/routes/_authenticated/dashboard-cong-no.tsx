@@ -131,7 +131,7 @@ function DebtDashboard() {
         <ExportReportButton
           onExport={(format) =>
             exportDebtReport(format, {
-              scopeLabel,
+              scopeLabel: scopeLabel ?? "Tất cả nhân viên",
               periodLabel: PERIOD_LABELS[period],
               totalDebt: s.debt,
               totalSoon: s.buckets.soon,
