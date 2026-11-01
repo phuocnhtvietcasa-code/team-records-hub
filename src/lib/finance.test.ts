@@ -261,7 +261,7 @@ describe("period comparison", () => {
     const c = comparePeriods(rows, "quarter", today, 4, val)!;
     expect(c.current).toBe(100); // Q4/2026
     expect(c.previous).toBe(90); // Q3/2026 = 50 + 40
-    expect(c.yoy).toBe(60); // Q4/2025
+    expect(c.yoy).toBe(140); // Q4/2025 trọn quý = 80 + 60
     expect(c.previousLabel).toBe("Quý 3");
   });
   it("explicit year compares with the year before for both references", () => {
