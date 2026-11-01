@@ -53,9 +53,9 @@ export function NotificationBell() {
   const alerts = useMemo<AlertItem[]>(() => {
     if (loading) return [];
     const items: AlertItem[] = [];
-    // KPI chưa đạt: nhân viên trong phạm vi đang xem có mức hoàn thành dưới 70%.
-    for (const e of scope) {
-      const rs = filtered.filter((r) => r.employee_id === e.id);
+    // KPI chưa đạt: nhân viên trong phạm vi quản lý có mức hoàn thành dưới 70%.
+    for (const e of listScope) {
+      const rs = listFiltered.filter((r) => r.employee_id === e.id);
       const sales = rs.reduce((a, r) => a + netRevenue(r), 0);
       const target = periodKpi(targets, e.id, "month", today, e.monthly_target);
       if (target > 0 && kpiStatus((sales / target) * 100) === "missed") {
