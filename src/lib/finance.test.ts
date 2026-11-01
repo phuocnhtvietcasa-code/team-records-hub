@@ -280,3 +280,20 @@ describe("period comparison", () => {
     expect(deltaPct(50, 100)).toBe(-50);
   });
 });
+
+describe("custom export date range", () => {
+  it("keeps only records within the inclusive range", async () => {
+    const { inDateRange } = await import("./finance");
+    const r = { from: "2026-03-05", to: "2026-03-10" };
+    expect(["2026-03-04", "2026-03-05", "2026-03-10", "2026-03-11"].map((d) => inDateRange(d, r))).toEqual([false, true, true, false]);
+  });
+  it("prorates monthly KPI by days in the range", async () => {
+    const { rangeKpi } = await import("./finance");
+    expect(rangeKpi([], "e", { from: "2026-04-01", to: "2026-04-15" }, 30_000_000)).toBeCloseTo(15_000_000);
+    expect(rangeKpi([], "e", { from: "2026-01-01", to: "2026-02-28" }, 31_000_000)).toBeCloseTo(62_000_000);
+  });
+  it("labels the range in Vietnamese date order", async () => {
+    const { dateRangeLabel } = await import("./finance");
+    expect(dateRangeLabel({ from: "2026-03-05", to: "2026-03-10" })).toBe("05/03/2026 – 10/03/2026");
+  });
+});

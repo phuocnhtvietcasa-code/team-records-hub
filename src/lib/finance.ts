@@ -428,3 +428,32 @@ export function deltaPct(current: number, base: number): number | null {
   if (base === 0) return null;
   return ((current - base) / Math.abs(base)) * 100;
 }
+
+// ---- Khoảng ngày tùy chỉnh cho xuất báo cáo ----
+export interface DateRange {
+  from: string; // YYYY-MM-DD
+  to: string; // YYYY-MM-DD
+}
+export function inDateRange(date: string, range: DateRange): boolean {
+  const d = date.slice(0, 10);
+  return d >= range.from && d <= range.to;
+}
+/** KPI cho khoảng ngày tùy chỉnh: KPI tháng chia đều theo số ngày của tháng, cộng dồn từng ngày trong khoảng. */
+export function rangeKpi(targets: KpiTarget[], employeeId: string | null, range: DateRange, fallback = 0): number {
+  const [fy, fm, fd] = range.from.split("-").map(Number);
+  const [ty, tm, td] = range.to.split("-").map(Number);
+  const end = Date.UTC(ty!, tm! - 1, td!);
+  let total = 0;
+  for (let t = Date.UTC(fy!, fm! - 1, fd!); t <= end; t += 86400000) {
+    const d = new Date(t);
+    const y = d.getUTCFullYear();
+    const m = d.getUTCMonth() + 1;
+    const days = new Date(Date.UTC(y, m, 0)).getUTCDate();
+    total += monthlyKpi(targets, employeeId, y, m, fallback) / days;
+  }
+  return total;
+}
+export function dateRangeLabel(range: DateRange): string {
+  const f = (s: string) => s.split("-").reverse().join("/");
+  return `${f(range.from)} – ${f(range.to)}`;
+}
