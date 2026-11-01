@@ -19,7 +19,7 @@ export function Sparkline({ data, color, large = false }: { data: { value: numbe
   return <div className={large ? "h-36 w-full sm:h-40" : "h-12 w-full"} aria-hidden="true"><ResponsiveContainer width="100%" height="100%"><LineChart data={points} margin={{ top: 8, right: 1, bottom: 3, left: 1 }}><Line type="linear" dataKey="value" stroke={color} strokeWidth={large ? 3 : 2} dot={false} {...animation} /></LineChart></ResponsiveContainer></div>;
 }
 
-export function TrendBadge({ data, compare }: { data: { label: string; value: number }[]; compare?: { current: number; base: number; title: string } }) {
+export function TrendBadge({ data, compare }: { data: { label: string; value: number }[]; compare?: { current: number; base: number; title: string } | undefined }) {
   let delta: number | null = null;
   let title: string | undefined;
   if (compare) {
