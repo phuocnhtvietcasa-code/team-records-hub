@@ -72,7 +72,6 @@ export function ExportReportButton({ onExport }: { onExport: (format: ExportForm
             selected={picked}
             onSelect={setPicked}
             locale={vi}
-            defaultMonth={picked?.from}
             className={cn("p-3 pointer-events-auto")}
           />
           <DialogFooter>
