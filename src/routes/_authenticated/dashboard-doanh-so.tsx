@@ -77,10 +77,12 @@ function SalesDashboard() {
   const status = kpiStatus(pct);
 
   // So sánh kỳ đang chọn với kỳ liền trước và cùng kỳ năm trước (theo đúng bộ lọc Tuần/Tháng/Quý/Năm).
-  const compare = useMemo(
-    () => comparePeriods(filtered, period, today, sub, companyView ? companyNet : netRevenue),
-    [filtered, period, today, sub, companyView],
-  );
+  // Dùng toàn bộ phiếu trong phạm vi nhân viên (không lọc kỳ) để còn dữ liệu kỳ trước mà đối chiếu.
+  const compare = useMemo(() => {
+    const ids = new Set(scope.map((e) => e.id));
+    const rows = allRecords.filter((r) => ids.has(r.employee_id));
+    return comparePeriods(rows, period, today, sub, companyView ? companyNet : netRevenue);
+  }, [allRecords, scope, period, today, sub, companyView]);
 
   const display = useMemo(() => {
     const grossTrend = buildTrend(filtered, period, today, (r) => r.gross, sub);
