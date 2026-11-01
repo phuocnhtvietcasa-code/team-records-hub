@@ -170,5 +170,12 @@ export function NotificationBell() {
         </ul>
       </PopoverContent>
     </Popover>
+    <Dialog open={detail !== null} onOpenChange={(open) => { if (!open) setDetail(null); }}>
+      <DialogContent className="max-w-2xl overflow-auto">
+        <DialogHeader><DialogTitle>Chi tiết phiếu {detail?.voucher_no}</DialogTitle><DialogDescription>Thông tin doanh số và công nợ của phiếu.</DialogDescription></DialogHeader>
+        {detail && <RecordForm key={detail.id} initial={detail} employees={employees} readOnly submitLabel="" onSubmit={async () => false} />}
+      </DialogContent>
+    </Dialog>
+    </>
   );
 }
