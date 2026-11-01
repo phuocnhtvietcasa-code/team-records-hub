@@ -146,7 +146,15 @@ export function NotificationBell() {
             const Icon = KIND_ICON[a.kind];
             const isNew = !seen.includes(a.key);
             return (
-              <li key={a.key} className={cn("flex items-start gap-3 px-4 py-3", isNew && "bg-muted/50")}>
+              <li
+                key={a.key}
+                className={cn("flex items-start gap-3 px-4 py-3", isNew && "bg-muted/50", a.record && "cursor-pointer hover:bg-muted/70")}
+                onClick={() => {
+                  if (!a.record) return;
+                  setDetail(a.record);
+                  setOpen(false);
+                }}
+              >
                 <span className={cn("mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-lg", KIND_STYLE[a.kind])}>
                   <Icon className="size-4" />
                 </span>
