@@ -16,6 +16,8 @@ import { agingBucket, collected, daysOwed, debtWarning, formatDateVN, formatVND,
 import { shortMoney } from "@/components/dashboard/ui";
 import { DashboardFrame, DashboardHero, DashboardRing, REVENUE_COLORS, RevenueMetric, RevenueProgress, RevenueSection, Sparkline } from "@/components/dashboard/revenue-ui";
 import { buildTrend } from "@/components/dashboard/trend";
+import { ExportReportButton } from "@/components/ExportReportButton";
+import { exportDebtReport, type DebtReportGroup } from "@/lib/export-report";
 import { cn } from "@/lib/utils";
 import { DebtDetails } from "@/components/dashboard/debt-details";
 
@@ -99,6 +101,25 @@ function DebtDashboard() {
   const total = s.debt + s.paid;
   const paidPct = total > 0 ? s.paid / total * 100 : 0;
   const scopeLabel = scope.length === 1 ? scope[0]?.full_name : `${scope.length} nhân viên`;
+
+  // Dữ liệu xuất báo cáo: nhóm theo Nhân viên → Khách hàng/Công trình, tách Công nợ mới / Sắp đến hạn / Quá hạn.
+  const debtGroups = useMemo<DebtReportGroup[]>(
+    () =>
+      scope
+        .map((e) => {
+          const byCustomer = new Map<string, { fresh: number; soon: number; overdue: number }>();
+          for (const r of filtered.filter((x) => x.employee_id === e.id && outstanding(x) > 0)) {
+            const name = r.customer.trim() || r.project.trim() || "Chưa phân loại";
+            const cell = byCustomer.get(name) ?? { fresh: 0, soon: 0, overdue: 0 };
+            const w = debtWarning(r, today);
+            cell[w === "overdue" ? "overdue" : w === "soon" ? "soon" : "fresh"] += outstanding(r);
+            byCustomer.set(name, cell);
+          }
+          return { employee: e.full_name, rows: [...byCustomer].map(([customer, v]) => ({ customer, ...v })) };
+        })
+        .filter((g) => g.rows.length > 0),
+    [filtered, scope, today],
+  );
   const chartTooltip = <Tooltip contentStyle={{ background: "var(--card)", border: "1px solid var(--border)", borderRadius: 8, color: "var(--foreground)", fontSize: 12 }} formatter={(v: number) => formatVND(v)} />;
 
   return (
