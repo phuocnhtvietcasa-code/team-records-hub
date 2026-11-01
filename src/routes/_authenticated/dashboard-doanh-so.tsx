@@ -111,7 +111,7 @@ function SalesDashboard() {
         <ExportReportButton
           onExport={(format) =>
             exportSalesReport(format, {
-              scopeLabel,
+              scopeLabel: scopeLabel ?? "Tổng công ty",
               periodLabel: PERIOD_LABELS[period],
               netLabel,
               gross: costs.gross,
