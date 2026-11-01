@@ -9,7 +9,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { useState } from "react";
 import { useFilteredRecords } from "@/lib/use-filtered";
-import { companyNet, companyRevenue, comparePeriods, costBreakdown, formatVND, kpiStatus, KPI_STATUS_LABELS, monthlyKpi, netRevenue, periodKpi, PERIOD_LABELS } from "@/lib/finance";
+import { companyNet, companyRevenue, comparePeriods, costBreakdown, dateRangeLabel, inDateRange, rangeKpi, formatVND, kpiStatus, KPI_STATUS_LABELS, monthlyKpi, netRevenue, periodKpi, PERIOD_LABELS } from "@/lib/finance";
 import { shortMoney } from "@/components/dashboard/ui";
 import { DashboardFrame, DashboardHero, DashboardRing, COST_COLORS, KPI_STATUS_COLOR, KpiStatusBadge, REVENUE_COLORS, RevenueMetric, RevenueProgress, RevenueSection, Sparkline, TrendBadge } from "@/components/dashboard/revenue-ui";
 import { buildTrend } from "@/components/dashboard/trend";
@@ -111,20 +111,49 @@ function SalesDashboard() {
       today={today}
       headerAction={
         <ExportReportButton
-          onExport={(format) =>
-            exportSalesReport(format, {
+          onExport={(format, range) => {
+            if (!range) {
+              return exportSalesReport(format, {
+                scopeLabel: scopeLabel ?? "Tổng công ty",
+                periodLabel: PERIOD_LABELS[period],
+                netLabel,
+                gross: costs.gross,
+                net: s.sales,
+                count: filtered.length,
+                target: s.target,
+                pct,
+                status: KPI_STATUS_LABELS[status],
+                perEmp: s.perEmp,
+              });
+            }
+            // Khoảng ngày tùy chỉnh: lọc phiếu trong phạm vi nhân viên theo ngày phiếu, KPI chia theo ngày.
+            const ids = new Set(scope.map((e) => e.id));
+            const rows = allRecords.filter((r) => (companyView || ids.has(r.employee_id)) && inDateRange(r.record_date, range));
+            const credit = companyView ? companyNet : netRevenue;
+            const net = rows.reduce((a, r) => a + credit(r), 0);
+            const target = companyView ? rangeKpi(targets, null, range) : scope.reduce((a, e) => a + rangeKpi(targets, e.id, range, e.monthly_target), 0);
+            const rpct = target > 0 ? (net / target) * 100 : 0;
+            const perEmp = scope
+              .map((e) => {
+                const rs = rows.filter((r) => r.employee_id === e.id);
+                const sales = rs.reduce((a, r) => a + netRevenue(r), 0);
+                const t = rangeKpi(targets, e.id, range, e.monthly_target);
+                return { name: e.full_name, sales, target: t, count: rs.length, pct: t > 0 ? (sales / t) * 100 : 0 };
+              })
+              .sort((a, b) => b.sales - a.sales);
+            return exportSalesReport(format, {
               scopeLabel: scopeLabel ?? "Tổng công ty",
-              periodLabel: PERIOD_LABELS[period],
+              periodLabel: dateRangeLabel(range),
               netLabel,
-              gross: costs.gross,
-              net: s.sales,
-              count: filtered.length,
-              target: s.target,
-              pct,
-              status: KPI_STATUS_LABELS[status],
-              perEmp: s.perEmp,
-            })
-          }
+              gross: rows.reduce((a, r) => a + r.gross, 0),
+              net,
+              count: rows.length,
+              target,
+              pct: rpct,
+              status: KPI_STATUS_LABELS[kpiStatus(rpct)],
+              perEmp,
+            });
+          }}
         />
       }
     >
