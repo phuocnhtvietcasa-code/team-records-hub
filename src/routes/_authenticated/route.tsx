@@ -126,12 +126,13 @@ function Layout() {
               </SheetContent>
             </Sheet>
             <div className="min-w-0"><p className="truncate font-display text-sm font-semibold">Vietcasa DS-CN</p><p className="truncate text-xs text-muted-foreground">{me?.employee?.full_name ?? ROLE_LABELS[role]}</p></div>
-            <BrandLogo className="w-24 shrink-0" />
+            <div className="flex shrink-0 items-center gap-2"><NotificationBell /><BrandLogo className="w-24 shrink-0" /></div>
           </header>
         <main className="app-main min-w-0 p-4 md:p-8">
-          <div className="mb-4 flex min-w-0 justify-end">
+          <div className="mb-4 flex min-w-0 items-center justify-end gap-2">
+            <NotificationBell />
             {isAdmin && (
-              <Button className="ml-auto bg-foreground text-background hover:bg-foreground/90" onClick={download} disabled={isExporting} aria-busy={isExporting}>
+              <Button className="bg-foreground text-background hover:bg-foreground/90" onClick={download} disabled={isExporting} aria-busy={isExporting}>
                 {isExporting ? <Loader2 className="h-4 w-4 animate-spin" /> : <Download className="h-4 w-4" />} {isExporting ? "Đang tạo file..." : "Tải file HTML"}
               </Button>
             )}
