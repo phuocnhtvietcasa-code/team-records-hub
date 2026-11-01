@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { canWriteEmployeeRecord, companyNet, costBreakdown, debtAmount, formCompanyNet, formEmployeeNet, kpiStatus, readableEmployees, recordScopeEmployees, selectedEmployees, canWriteRecords, companyRevenue, daysOwed, debtWarning, formatMoneyInput, monthlyKpi, netBeforeAllocation, netRevenue, outstanding, parseMoneyInput, periodKpi, remainingDebt } from "./finance";
+import { canWriteEmployeeRecord, companyNet, comparePeriods, deltaPct, costBreakdown, debtAmount, formCompanyNet, formEmployeeNet, kpiStatus, readableEmployees, recordScopeEmployees, selectedEmployees, canWriteRecords, companyRevenue, daysOwed, debtWarning, formatMoneyInput, monthlyKpi, netBeforeAllocation, netRevenue, outstanding, parseMoneyInput, periodKpi, remainingDebt } from "./finance";
 
 const base = {
   gross: 100_000_000,
@@ -235,5 +235,48 @@ describe("online sales and KPI rules", () => {
     expect(monthlyKpi(settings, "A", 2026, 2)).toBe(2_000_000_000);
     expect(monthlyKpi(settings, "A", 2026, 4)).toBeCloseTo(8_000_000_000 / 12);
     expect(monthlyKpi(settings, "A", 2027, 1)).toBe(0);
+  });
+});
+
+describe("period comparison", () => {
+  const rows = [
+    { record_date: "2026-10-20", value: 100 }, // tháng hiện tại
+    { record_date: "2026-09-15", value: 50 },  // tháng trước
+    { record_date: "2025-10-10", value: 80 },  // cùng kỳ năm trước
+    { record_date: "2026-08-05", value: 40 },  // quý trước
+    { record_date: "2025-12-20", value: 60 },  // quý 4 năm trước
+    { record_date: "2024-06-01", value: 70 },  // năm 2024
+  ];
+  const val = (r: { value: number }) => r.value;
+  it("month view compares with previous month and same month last year", () => {
+    const c = comparePeriods(rows, "month", today, null, val)!;
+    expect(c.current).toBe(100);
+    expect(c.previous).toBe(50);
+    expect(c.yoy).toBe(80);
+    expect(c.currentLabel).toBe("Tháng 10");
+    expect(c.previousLabel).toBe("Tháng 9");
+    expect(c.yoyLabel).toBe("Tháng 10");
+  });
+  it("explicit quarter compares with previous quarter and same quarter last year", () => {
+    const c = comparePeriods(rows, "quarter", today, 4, val)!;
+    expect(c.current).toBe(100); // Q4/2026
+    expect(c.previous).toBe(90); // Q3/2026 = 50 + 40
+    expect(c.yoy).toBe(140); // Q4/2025 trọn quý = 80 + 60
+    expect(c.previousLabel).toBe("Quý 3");
+  });
+  it("explicit year compares with the year before for both references", () => {
+    const c = comparePeriods(rows, "year", today, 2025, val)!;
+    expect(c.current).toBe(140); // 2025 = 80 + 60
+    expect(c.previous).toBe(70); // 2024
+    expect(c.yoy).toBe(70); // 2024
+    expect(c.currentLabel).toBe("Năm 2025");
+  });
+  it("all period has no comparison", () => {
+    expect(comparePeriods(rows, "all", today, null, val)).toBeNull();
+  });
+  it("deltaPct is null when the base is zero", () => {
+    expect(deltaPct(100, 0)).toBeNull();
+    expect(deltaPct(150, 100)).toBe(50);
+    expect(deltaPct(50, 100)).toBe(-50);
   });
 });

@@ -19,12 +19,22 @@ export function Sparkline({ data, color, large = false }: { data: { value: numbe
   return <div className={large ? "h-36 w-full sm:h-40" : "h-12 w-full"} aria-hidden="true"><ResponsiveContainer width="100%" height="100%"><LineChart data={points} margin={{ top: 8, right: 1, bottom: 3, left: 1 }}><Line type="linear" dataKey="value" stroke={color} strokeWidth={large ? 3 : 2} dot={false} {...animation} /></LineChart></ResponsiveContainer></div>;
 }
 
-export function TrendBadge({ data }: { data: { label: string; value: number }[] }) {
-  const current = data.at(-1);
-  const previous = data.at(-2);
-  if (!current || !previous || previous.value === 0) return <span className="rounded-full bg-muted px-2 py-1 text-[10px] text-muted-foreground">Chưa có đối chiếu</span>;
-  const delta = (current.value - previous.value) / Math.abs(previous.value) * 100;
-  return <span title={`${current.label} so với ${previous.label}`} className={cn("whitespace-nowrap rounded-full px-2 py-1 text-[10px] font-semibold tabular-nums", delta >= 0 ? "bg-revenue-net/10 text-revenue-net" : "bg-destructive/10 text-destructive")}>{delta >= 0 ? "▲" : "▼"} {Math.abs(delta).toLocaleString("vi-VN", { maximumFractionDigits: 1 })}%</span>;
+export function TrendBadge({ data, compare }: { data: { label: string; value: number }[]; compare?: { current: number; base: number; title: string } | undefined }) {
+  let delta: number | null = null;
+  let title: string | undefined;
+  if (compare) {
+    title = compare.title;
+    if (compare.base !== 0) delta = (compare.current - compare.base) / Math.abs(compare.base) * 100;
+  } else {
+    const current = data.at(-1);
+    const previous = data.at(-2);
+    if (current && previous && previous.value !== 0) {
+      delta = (current.value - previous.value) / Math.abs(previous.value) * 100;
+      title = `${current.label} so với ${previous.label}`;
+    }
+  }
+  if (delta === null) return <span className="rounded-full bg-muted px-2 py-1 text-[10px] text-muted-foreground">Chưa có đối chiếu</span>;
+  return <span title={title} className={cn("whitespace-nowrap rounded-full px-2 py-1 text-[10px] font-semibold tabular-nums", delta >= 0 ? "bg-revenue-net/10 text-revenue-net" : "bg-destructive/10 text-destructive")}>{delta >= 0 ? "▲" : "▼"} {Math.abs(delta).toLocaleString("vi-VN", { maximumFractionDigits: 1 })}%</span>;
 }
 
 export function RevenueMetric({ icon: Icon, label, value, data, color, hint }: { icon: LucideIcon; label: string; value: React.ReactNode; data: { label: string; value: number }[]; color: string; hint: string }) {
@@ -36,8 +46,8 @@ export function RevenueProgress({ pct, color, label }: { pct: number; color: str
   return <div role="progressbar" aria-label={label} aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.max(0, Math.min(pct, 100))} className="h-2 overflow-hidden rounded-full bg-muted"><motion.div initial={{ width: reduced ? `${Math.max(0, Math.min(pct, 100))}%` : "0%" }} animate={{ width: `${Math.max(0, Math.min(pct, 100))}%` }} transition={{ duration: reduced ? 0 : 0.85, ease: "easeOut" }} className="h-full rounded-full" style={{ background: color }} /></div>;
 }
 
-export function DashboardFrame({ title, subtitle, today, children }: { title: string; subtitle: string; today: Date; children: React.ReactNode }) {
-  return <div className="sales-dashboard -m-4 min-w-0 min-h-dvh space-y-6 p-4 md:-m-8 md:p-8"><header className="grid min-w-0 gap-3 border-b pb-5 sm:flex sm:flex-wrap sm:items-center sm:justify-between"><div className="min-w-0"><h1 className="text-2xl font-semibold">{title}</h1><p className="mt-2 text-xs text-muted-foreground">{subtitle}</p></div><span className="rounded-lg border bg-card px-4 py-2.5 text-xs text-muted-foreground">{today.toLocaleDateString("vi-VN", { weekday: "long", day: "2-digit", month: "2-digit", year: "numeric" })}</span></header><div className="revenue-filters"><FilterBar /></div>{children}</div>;
+export function DashboardFrame({ title, subtitle, today, children, headerAction }: { title: string; subtitle: string; today: Date; children: React.ReactNode; headerAction?: React.ReactNode }) {
+  return <div className="sales-dashboard -m-4 min-w-0 min-h-dvh space-y-6 p-4 md:-m-8 md:p-8"><header className="grid min-w-0 gap-3 border-b pb-5 sm:flex sm:flex-wrap sm:items-center sm:justify-between"><div className="min-w-0"><h1 className="text-2xl font-semibold">{title}</h1><p className="mt-2 text-xs text-muted-foreground">{subtitle}</p></div><div className="flex flex-wrap items-center gap-2">{headerAction}<span className="rounded-lg border bg-card px-4 py-2.5 text-xs text-muted-foreground">{today.toLocaleDateString("vi-VN", { weekday: "long", day: "2-digit", month: "2-digit", year: "numeric" })}</span></div></header><div className="revenue-filters"><FilterBar /></div>{children}</div>;
 }
 
 export function DashboardHero({ children, label }: { children: React.ReactNode; label: string }) {

@@ -9,10 +9,12 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { useState } from "react";
 import { useFilteredRecords } from "@/lib/use-filtered";
-import { companyNet, companyRevenue, costBreakdown, formatVND, kpiStatus, monthlyKpi, netRevenue, periodKpi, PERIOD_LABELS } from "@/lib/finance";
+import { companyNet, companyRevenue, comparePeriods, costBreakdown, formatVND, kpiStatus, KPI_STATUS_LABELS, monthlyKpi, netRevenue, periodKpi, PERIOD_LABELS } from "@/lib/finance";
 import { shortMoney } from "@/components/dashboard/ui";
 import { DashboardFrame, DashboardHero, DashboardRing, COST_COLORS, KPI_STATUS_COLOR, KpiStatusBadge, REVENUE_COLORS, RevenueMetric, RevenueProgress, RevenueSection, Sparkline, TrendBadge } from "@/components/dashboard/revenue-ui";
 import { buildTrend } from "@/components/dashboard/trend";
+import { ExportReportButton } from "@/components/ExportReportButton";
+import { exportSalesReport } from "@/lib/export-report";
 import { cn } from "@/lib/utils";
 import { NATURE_LABELS } from "@/lib/finance";
 
@@ -74,6 +76,14 @@ function SalesDashboard() {
   const pct = s.target > 0 ? (s.sales / s.target) * 100 : 0;
   const status = kpiStatus(pct);
 
+  // So sánh kỳ đang chọn với kỳ liền trước và cùng kỳ năm trước (theo đúng bộ lọc Tuần/Tháng/Quý/Năm).
+  // Dùng toàn bộ phiếu trong phạm vi nhân viên (không lọc kỳ) để còn dữ liệu kỳ trước mà đối chiếu.
+  const compare = useMemo(() => {
+    const ids = new Set(scope.map((e) => e.id));
+    const rows = allRecords.filter((r) => ids.has(r.employee_id));
+    return comparePeriods(rows, period, today, sub, companyView ? companyNet : netRevenue);
+  }, [allRecords, scope, period, today, sub, companyView]);
+
   const display = useMemo(() => {
     const grossTrend = buildTrend(filtered, period, today, (r) => r.gross, sub);
     const countTrend = buildTrend(filtered, period, today, () => 1, sub);
@@ -95,14 +105,39 @@ function SalesDashboard() {
   const netLabel = companyView ? "DT thuần Công ty" : "DT thuần nhân viên";
 
   return (
-    <DashboardFrame title="Dashboard Doanh thu" subtitle={`${scopeLabel} · ${PERIOD_LABELS[period]}${period === "week" ? " (Thứ 2 – Thứ 7)" : ""}`} today={today}>
+    <DashboardFrame
+      title="Dashboard Doanh thu"
+      subtitle={`${scopeLabel} · ${PERIOD_LABELS[period]}${period === "week" ? " (Thứ 2 – Thứ 7)" : ""}`}
+      today={today}
+      headerAction={
+        <ExportReportButton
+          onExport={(format) =>
+            exportSalesReport(format, {
+              scopeLabel: scopeLabel ?? "Tổng công ty",
+              periodLabel: PERIOD_LABELS[period],
+              netLabel,
+              gross: costs.gross,
+              net: s.sales,
+              count: filtered.length,
+              target: s.target,
+              pct,
+              status: KPI_STATUS_LABELS[status],
+              perEmp: s.perEmp,
+            })
+          }
+        />
+      }
+    >
       {targetsError && <p className="text-destructive">Không tải được KPI. Vui lòng thử lại.</p>}
       {loading || targetsLoading ? <p className="py-12 text-muted-foreground">Đang tải dữ liệu...</p> : <>
         <DashboardHero label="Tổng quan doanh thu">
           <div className="min-w-0">
             <p className="text-xs font-semibold uppercase">{netLabel} · {PERIOD_LABELS[period]}</p>
             <p data-testid="revenue-total" className="mt-3 break-words text-3xl font-bold tabular-nums sm:text-4xl">{<AnimatedNumber value={s.sales} />}</p>
-            <div className="mt-4 flex flex-wrap items-center gap-2"><TrendBadge data={s.trend} /><span className="text-[11px] text-revenue-hero-foreground/70">{s.trend.length > 1 ? `${s.trend.at(-1)?.label} so với ${s.trend.at(-2)?.label}` : "Chưa đủ dữ liệu so sánh"}</span></div>
+            <div className="mt-4 flex flex-wrap items-center gap-2"><TrendBadge data={s.trend} compare={compare ? { current: compare.current, base: compare.previous, title: `${compare.currentLabel} so với ${compare.previousLabel}` } : undefined} /><span className="text-[11px] text-revenue-hero-foreground/70">{compare ? `So với kỳ trước (${compare.previousLabel})` : "Chưa đủ dữ liệu so sánh"}</span></div>
+            {compare && (
+              <div className="mt-2 flex flex-wrap items-center gap-2"><TrendBadge data={s.trend} compare={{ current: compare.current, base: compare.yoy, title: `${compare.currentLabel} so với ${compare.yoyLabel} năm trước` }} /><span className="text-[11px] text-revenue-hero-foreground/70">So với cùng kỳ năm trước ({compare.yoyLabel})</span></div>
+            )}
             <div className="mt-7 grid grid-cols-1 gap-4 sm:grid-cols-2"><div><p className="text-xl font-semibold tabular-nums">{<AnimatedNumber value={filtered.length} format={integerNumber} />}</p><p className="mt-1 text-xs text-revenue-hero-foreground/70">Phiếu doanh số</p></div><div><p className="break-words text-xl font-semibold tabular-nums">{<AnimatedNumber value={costs.gross} />}</p><p className="mt-1 text-xs text-revenue-hero-foreground/70">Tổng doanh số gốc</p></div></div>
           </div>
           <div className="min-w-0 border-y border-revenue-hero-foreground/15 py-4 xl:border-y-0 xl:py-0"><div className="mb-3 flex items-center justify-between gap-3 text-xs text-revenue-hero-foreground/75"><span>Doanh thu trong kỳ</span><span>{PERIOD_LABELS[period]}</span></div><Sparkline data={s.trend} color="var(--revenue-hero-foreground)" large /><div className="mt-3 flex justify-between text-[10px] text-revenue-hero-foreground/60"><span>{s.trend[0]?.label ?? "—"}</span><span>{s.trend.at(-1)?.label ?? "—"}</span></div></div>
