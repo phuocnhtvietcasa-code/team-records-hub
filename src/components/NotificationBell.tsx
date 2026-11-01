@@ -36,9 +36,12 @@ function loadSeen(): string[] {
 }
 
 export function NotificationBell() {
-  const { filtered, scope, today, loading } = useFilteredRecords();
+  // Chỉ lấy các phiếu thuộc quyền quản lý của tài khoản đang đăng nhập
+  // (Admin: tất cả; Quản lý: team mình; Nhân viên: phiếu của mình).
+  const { listFiltered, listScope, employees, today, loading } = useFilteredRecords();
   const { data: targets = [] } = useKpiTargets();
   const [open, setOpen] = useState(false);
+  const [detail, setDetail] = useState<SalesRecord | null>(null);
   const [permission, setPermission] = useState<NotificationPermission | "unsupported">("default");
   const [seen, setSeen] = useState<string[]>([]);
 
