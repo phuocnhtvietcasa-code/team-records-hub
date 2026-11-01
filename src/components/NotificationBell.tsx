@@ -1,9 +1,11 @@
 import { useEffect, useMemo, useState } from "react";
 import { AlertTriangle, Bell, Clock, Target } from "lucide-react";
+import { RecordForm } from "@/components/RecordForm";
 import { Button } from "@/components/ui/button";
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { useFilteredRecords } from "@/lib/use-filtered";
-import { useKpiTargets } from "@/lib/data";
+import { useKpiTargets, type SalesRecord } from "@/lib/data";
 import { debtWarning, formatVND, kpiStatus, netRevenue, outstanding, periodKpi, type Warning } from "@/lib/finance";
 import { cn } from "@/lib/utils";
 
@@ -12,6 +14,7 @@ interface AlertItem {
   kind: "kpi" | "soon" | "overdue";
   title: string;
   detail: string;
+  record?: SalesRecord;
 }
 
 const KIND_ICON = { kpi: Target, soon: Clock, overdue: AlertTriangle } as const;
@@ -33,9 +36,12 @@ function loadSeen(): string[] {
 }
 
 export function NotificationBell() {
-  const { filtered, scope, today, loading } = useFilteredRecords();
+  // Chỉ lấy các phiếu thuộc quyền quản lý của tài khoản đang đăng nhập
+  // (Admin: tất cả; Quản lý: team mình; Nhân viên: phiếu của mình).
+  const { listFiltered, listScope, employees, today, loading } = useFilteredRecords();
   const { data: targets = [] } = useKpiTargets();
   const [open, setOpen] = useState(false);
+  const [detail, setDetail] = useState<SalesRecord | null>(null);
   const [permission, setPermission] = useState<NotificationPermission | "unsupported">("default");
   const [seen, setSeen] = useState<string[]>([]);
 
@@ -47,9 +53,9 @@ export function NotificationBell() {
   const alerts = useMemo<AlertItem[]>(() => {
     if (loading) return [];
     const items: AlertItem[] = [];
-    // KPI chưa đạt: nhân viên trong phạm vi đang xem có mức hoàn thành dưới 70%.
-    for (const e of scope) {
-      const rs = filtered.filter((r) => r.employee_id === e.id);
+    // KPI chưa đạt: nhân viên trong phạm vi quản lý có mức hoàn thành dưới 70%.
+    for (const e of listScope) {
+      const rs = listFiltered.filter((r) => r.employee_id === e.id);
       const sales = rs.reduce((a, r) => a + netRevenue(r), 0);
       const target = periodKpi(targets, e.id, "month", today, e.monthly_target);
       if (target > 0 && kpiStatus((sales / target) * 100) === "missed") {
@@ -62,7 +68,7 @@ export function NotificationBell() {
       }
     }
     // Công nợ sắp đến hạn / quá hạn.
-    const debtAlerts = filtered
+    const debtAlerts = listFiltered
       .filter((r) => outstanding(r) > 0 && debtWarning(r, today) !== "safe")
       .sort((a, b) => a.due_date.localeCompare(b.due_date));
     for (const r of debtAlerts) {
@@ -72,10 +78,11 @@ export function NotificationBell() {
         kind: w,
         title: `Phiếu ${r.voucher_no} ${w === "overdue" ? "đã quá hạn" : "sắp đến hạn"}`,
         detail: `${r.customer || "Chưa có khách hàng"} · Còn nợ ${formatVND(outstanding(r))}`,
+        record: r,
       });
     }
     return items;
-  }, [filtered, scope, targets, today, loading]);
+  }, [listFiltered, listScope, targets, today, loading]);
 
   const newCount = alerts.filter((a) => !seen.includes(a.key)).length;
 
@@ -106,6 +113,7 @@ export function NotificationBell() {
   }
 
   return (
+    <>
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>
         <Button
@@ -138,7 +146,15 @@ export function NotificationBell() {
             const Icon = KIND_ICON[a.kind];
             const isNew = !seen.includes(a.key);
             return (
-              <li key={a.key} className={cn("flex items-start gap-3 px-4 py-3", isNew && "bg-muted/50")}>
+              <li
+                key={a.key}
+                className={cn("flex items-start gap-3 px-4 py-3", isNew && "bg-muted/50", a.record && "cursor-pointer hover:bg-muted/70")}
+                onClick={() => {
+                  if (!a.record) return;
+                  setDetail(a.record);
+                  setOpen(false);
+                }}
+              >
                 <span className={cn("mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-lg", KIND_STYLE[a.kind])}>
                   <Icon className="size-4" />
                 </span>
@@ -154,5 +170,12 @@ export function NotificationBell() {
         </ul>
       </PopoverContent>
     </Popover>
+    <Dialog open={detail !== null} onOpenChange={(open) => { if (!open) setDetail(null); }}>
+      <DialogContent className="max-w-2xl overflow-auto">
+        <DialogHeader><DialogTitle>Chi tiết phiếu {detail?.voucher_no}</DialogTitle><DialogDescription>Thông tin doanh số và công nợ của phiếu.</DialogDescription></DialogHeader>
+        {detail && <RecordForm key={detail.id} initial={detail} employees={employees} readOnly submitLabel="" onSubmit={async () => false} />}
+      </DialogContent>
+    </Dialog>
+    </>
   );
 }
