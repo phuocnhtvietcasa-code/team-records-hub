@@ -341,3 +341,90 @@ export type AgingBucket = "0-30" | "31-60" | ">60";
 export function agingBucket(days: number): AgingBucket {
   return days <= 30 ? "0-30" : days <= 60 ? "31-60" : ">60";
 }
+
+// ---- So sánh kỳ (Dashboard Doanh thu) ----
+
+/** Nhãn ngắn của kỳ đang chọn, ví dụ "Tuần 5", "Tháng 11", "Quý 4", "Năm 2026". */
+export function periodSubLabel(p: Period, today: Date, sub?: number | null): string {
+  switch (p) {
+    case "week":
+      return `Tuần ${sub ?? currentMonthWeek(today)}`;
+    case "month":
+      return `Tháng ${sub ?? today.getMonth() + 1}`;
+    case "quarter":
+      return `Quý ${sub ?? Math.floor(today.getMonth() / 3) + 1}`;
+    case "year":
+      return `Năm ${sub ?? today.getFullYear()}`;
+    default:
+      return "Tất cả";
+  }
+}
+
+/** Mốc thời gian (Date) tương ứng của kỳ liền trước / cùng kỳ năm trước, kèm sub tương đương. */
+function referencePoint(p: Period, today: Date, sub: number | null, kind: "prev" | "yoy"): { ref: Date; refSub: number | null } {
+  const y = today.getFullYear();
+  const m = today.getMonth();
+  const d = today.getDate();
+  if (p === "week") {
+    if (sub == null) {
+      const shift = kind === "prev" ? 7 : 364; // cùng thứ trong tuần của năm trước
+      return { ref: new Date(today.getTime() - shift * DAY), refSub: null };
+    }
+    if (kind === "prev") return sub > 1 ? { ref: today, refSub: sub - 1 } : { ref: new Date(y, m - 1, d), refSub: monthWeekCount(new Date(y, m - 1, 1)) };
+    return { ref: new Date(y - 1, m, d), refSub: sub };
+  }
+  if (p === "month") {
+    const cur = sub ?? m + 1;
+    if (kind === "prev") return cur > 1 ? { ref: today, refSub: cur - 1 } : { ref: new Date(y - 1, 11, d), refSub: 12 };
+    return { ref: new Date(y - 1, cur - 1, d), refSub: sub == null ? null : cur };
+  }
+  if (p === "quarter") {
+    const cur = sub ?? Math.floor(m / 3) + 1;
+    if (kind === "prev") return cur > 1 ? { ref: today, refSub: cur - 1 } : { ref: new Date(y - 1, 11, d), refSub: 4 };
+    return { ref: new Date(y - 1, m, d), refSub: sub == null ? null : cur };
+  }
+  if (p === "year") {
+    const cur = sub ?? y;
+    return { ref: new Date(cur - 1, m, d), refSub: cur - 1 };
+  }
+  return { ref: today, refSub: null };
+}
+
+export interface PeriodComparison {
+  current: number;
+  previous: number;
+  yoy: number;
+  currentLabel: string;
+  previousLabel: string;
+  yoyLabel: string;
+}
+
+/** So sánh tổng giá trị kỳ đang chọn với kỳ liền trước và cùng kỳ năm trước. Kỳ "Tất cả" không có đối chiếu. */
+export function comparePeriods<R extends { record_date: string }>(
+  rows: R[],
+  p: Period,
+  today: Date,
+  sub: number | null,
+  value: (r: R) => number,
+): PeriodComparison | null {
+  if (p === "all") return null;
+  const sum = (ref: Date, refSub: number | null) =>
+    rows.filter((r) => inPeriod(r.record_date, p, ref, refSub)).reduce((s, r) => s + value(r), 0);
+  const prev = referencePoint(p, today, sub, "prev");
+  const yoy = referencePoint(p, today, sub, "yoy");
+  const currentLabel = periodSubLabel(p, today, sub);
+  return {
+    current: sum(today, sub),
+    previous: sum(prev.ref, prev.refSub),
+    yoy: sum(yoy.ref, yoy.refSub),
+    currentLabel,
+    previousLabel: periodSubLabel(p, prev.ref, prev.refSub),
+    yoyLabel: periodSubLabel(p, yoy.ref, yoy.refSub),
+  };
+}
+
+/** % thay đổi so với mốc; null khi mốc = 0 (không đủ cơ sở so sánh). */
+export function deltaPct(current: number, base: number): number | null {
+  if (base === 0) return null;
+  return ((current - base) / Math.abs(base)) * 100;
+}
