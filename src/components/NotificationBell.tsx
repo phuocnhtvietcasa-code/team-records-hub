@@ -1,0 +1,158 @@
+import { useEffect, useMemo, useState } from "react";
+import { AlertTriangle, Bell, Clock, Target } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { useFilteredRecords } from "@/lib/use-filtered";
+import { useKpiTargets } from "@/lib/data";
+import { debtWarning, formatVND, kpiStatus, netRevenue, outstanding, periodKpi, shortMoneySafe, type Warning } from "@/lib/finance";
+import { cn } from "@/lib/utils";
+
+interface AlertItem {
+  key: string;
+  kind: "kpi" | "soon" | "overdue";
+  title: string;
+  detail: string;
+}
+
+const KIND_ICON = { kpi: Target, soon: Clock, overdue: AlertTriangle } as const;
+const KIND_STYLE: Record<AlertItem["kind"], string> = {
+  kpi: "bg-warning/15 text-warning-foreground",
+  soon: "bg-revenue-gold/15 text-warning-foreground",
+  overdue: "bg-destructive/10 text-destructive",
+};
+const KIND_LABEL: Record<AlertItem["kind"], string> = { kpi: "KPI chưa đạt", soon: "Sắp đến hạn", overdue: "Quá hạn" };
+
+const SEEN_KEY = "vietcasa-notif-seen";
+
+function loadSeen(): string[] {
+  try {
+    return JSON.parse(localStorage.getItem(SEEN_KEY) ?? "[]") as string[];
+  } catch {
+    return [];
+  }
+}
+
+export function NotificationBell() {
+  const { filtered, scope, today, loading } = useFilteredRecords();
+  const { data: targets = [] } = useKpiTargets();
+  const [open, setOpen] = useState(false);
+  const [permission, setPermission] = useState<NotificationPermission | "unsupported">("default");
+  const [seen, setSeen] = useState<string[]>([]);
+
+  useEffect(() => {
+    setPermission(typeof Notification === "undefined" ? "unsupported" : Notification.permission);
+    setSeen(loadSeen());
+  }, []);
+
+  const alerts = useMemo<AlertItem[]>(() => {
+    if (loading) return [];
+    const items: AlertItem[] = [];
+    // KPI chưa đạt: nhân viên trong phạm vi đang xem có mức hoàn thành dưới 70%.
+    for (const e of scope) {
+      const rs = filtered.filter((r) => r.employee_id === e.id);
+      const sales = rs.reduce((a, r) => a + netRevenue(r), 0);
+      const target = periodKpi(targets, e.id, "month", today, e.monthly_target);
+      if (target > 0 && kpiStatus((sales / target) * 100) === "missed") {
+        items.push({
+          key: `kpi-${e.id}-${today.getFullYear()}-${today.getMonth()}`,
+          kind: "kpi",
+          title: `${e.full_name} chưa đạt KPI tháng`,
+          detail: `Đạt ${((sales / target) * 100).toFixed(0)}% · ${formatVND(sales)} / ${formatVND(target)}`,
+        });
+      }
+    }
+    // Công nợ sắp đến hạn / quá hạn.
+    const debtAlerts = filtered
+      .filter((r) => outstanding(r) > 0 && debtWarning(r, today) !== "safe")
+      .sort((a, b) => a.due_date.localeCompare(b.due_date));
+    for (const r of debtAlerts) {
+      const w = debtWarning(r, today) as Exclude<Warning, "safe">;
+      items.push({
+        key: `debt-${r.id}-${w}`,
+        kind: w,
+        title: `Phiếu ${r.voucher_no} ${w === "overdue" ? "đã quá hạn" : "sắp đến hạn"}`,
+        detail: `${r.customer || "Chưa có khách hàng"} · Còn nợ ${formatVND(outstanding(r))}`,
+      });
+    }
+    return items;
+  }, [filtered, scope, targets, today, loading]);
+
+  const newCount = alerts.filter((a) => !seen.includes(a.key)).length;
+
+  // Bắn thông báo hệ thống cho cảnh báo mới (đã được cấp quyền).
+  useEffect(() => {
+    if (permission !== "granted" || loading || alerts.length === 0) return;
+    const fresh = alerts.filter((a) => !seen.includes(a.key));
+    if (fresh.length === 0) return;
+    const shown = fresh.slice(0, 3);
+    for (const a of shown) {
+      try {
+        new Notification(`Vietcasa — ${KIND_LABEL[a.kind]}`, { body: `${a.title}\n${a.detail}`, tag: a.key });
+      } catch {
+        /* một số trình duyệt chặn tạo Notification ngoài sự kiện người dùng */
+      }
+    }
+    const next = [...seen, ...fresh.map((a) => a.key)].slice(-500);
+    setSeen(next);
+    localStorage.setItem(SEEN_KEY, JSON.stringify(next));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [alerts, permission, loading]);
+
+  function requestPermission() {
+    if (typeof Notification === "undefined") return;
+    if (Notification.permission === "default") {
+      void Notification.requestPermission().then((p) => setPermission(p));
+    }
+  }
+
+  return (
+    <Popover open={open} onOpenChange={setOpen}>
+      <PopoverTrigger asChild>
+        <Button
+          variant="outline"
+          size="icon"
+          aria-label={`Thông báo${newCount > 0 ? ` (${newCount} mới)` : ""}`}
+          title="Thông báo"
+          className="relative size-11 shrink-0 lg:size-10"
+          onClick={requestPermission}
+        >
+          <Bell className="size-5" />
+          {newCount > 0 && (
+            <span className="absolute -right-1 -top-1 flex size-5 items-center justify-center rounded-full bg-destructive text-[10px] font-semibold text-destructive-foreground">
+              {newCount > 9 ? "9+" : newCount}
+            </span>
+          )}
+        </Button>
+      </PopoverTrigger>
+      <PopoverContent align="end" className="w-96 max-w-[calc(100vw-2rem)] p-0">
+        <div className="flex items-center justify-between border-b px-4 py-3">
+          <p className="text-sm font-semibold">Thông báo ({alerts.length})</p>
+          {permission === "default" && (
+            <Button variant="link" size="sm" className="h-auto p-0 text-xs" onClick={requestPermission}>
+              Bật thông báo đẩy
+            </Button>
+          )}
+        </div>
+        <ul className="max-h-96 divide-y overflow-y-auto">
+          {alerts.map((a) => {
+            const Icon = KIND_ICON[a.kind];
+            const isNew = !seen.includes(a.key);
+            return (
+              <li key={a.key} className={cn("flex items-start gap-3 px-4 py-3", isNew && "bg-muted/50")}>
+                <span className={cn("mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-lg", KIND_STYLE[a.kind])}>
+                  <Icon className="size-4" />
+                </span>
+                <div className="min-w-0">
+                  <p className="break-words text-xs font-semibold">{a.title}</p>
+                  <p className="mt-1 break-words text-[11px] text-muted-foreground">{a.detail}</p>
+                  <p className="mt-1 text-[10px] font-medium text-muted-foreground/80">{KIND_LABEL[a.kind]}</p>
+                </div>
+              </li>
+            );
+          })}
+          {alerts.length === 0 && <li className="px-4 py-8 text-center text-xs text-muted-foreground">Không có cảnh báo nào.</li>}
+        </ul>
+      </PopoverContent>
+    </Popover>
+  );
+}
