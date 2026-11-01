@@ -123,7 +123,25 @@ function DebtDashboard() {
   const chartTooltip = <Tooltip contentStyle={{ background: "var(--card)", border: "1px solid var(--border)", borderRadius: 8, color: "var(--foreground)", fontSize: 12 }} formatter={(v: number) => formatVND(v)} />;
 
   return (
-    <DashboardFrame title="Dashboard Công nợ" subtitle={`${scopeLabel} · ${PERIOD_LABELS[period]}${period === "week" ? " (Thứ 2 – Thứ 7)" : ""}`} today={today}>
+    <DashboardFrame
+      title="Dashboard Công nợ"
+      subtitle={`${scopeLabel} · ${PERIOD_LABELS[period]}${period === "week" ? " (Thứ 2 – Thứ 7)" : ""}`}
+      today={today}
+      headerAction={
+        <ExportReportButton
+          onExport={(format) =>
+            exportDebtReport(format, {
+              scopeLabel,
+              periodLabel: PERIOD_LABELS[period],
+              totalDebt: s.debt,
+              totalSoon: s.buckets.soon,
+              totalOverdue: s.buckets.overdue,
+              groups: debtGroups,
+            })
+          }
+        />
+      }
+    >
       {loading ? <p className="py-12 text-muted-foreground">Đang tải dữ liệu...</p> : <>
         <DashboardHero label="Tổng quan công nợ">
           <div className="min-w-0"><p className="text-xs font-semibold uppercase">Tổng công nợ phải thu · {PERIOD_LABELS[period]}</p><p data-testid="debt-total" className="mt-3 break-words text-3xl font-bold tabular-nums sm:text-4xl"><AnimatedNumber value={s.debt} /></p><p className="mt-4 text-xs text-revenue-hero-foreground/70">{scopeLabel}</p><div className="mt-7 grid grid-cols-1 gap-4 sm:grid-cols-2"><div><p className="break-words text-xl font-semibold"><AnimatedNumber value={s.paid} /></p><p className="mt-1 text-xs text-revenue-hero-foreground/70">Đã thu</p></div><div><p className="break-words text-xl font-semibold"><AnimatedNumber value={s.buckets.overdue} /></p><p className="mt-1 text-xs text-revenue-hero-foreground/70">Quá hạn</p></div></div></div>
