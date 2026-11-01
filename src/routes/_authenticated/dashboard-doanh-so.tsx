@@ -103,7 +103,29 @@ function SalesDashboard() {
   const netLabel = companyView ? "DT thuần Công ty" : "DT thuần nhân viên";
 
   return (
-    <DashboardFrame title="Dashboard Doanh thu" subtitle={`${scopeLabel} · ${PERIOD_LABELS[period]}${period === "week" ? " (Thứ 2 – Thứ 7)" : ""}`} today={today}>
+    <DashboardFrame
+      title="Dashboard Doanh thu"
+      subtitle={`${scopeLabel} · ${PERIOD_LABELS[period]}${period === "week" ? " (Thứ 2 – Thứ 7)" : ""}`}
+      today={today}
+      headerAction={
+        <ExportReportButton
+          onExport={(format) =>
+            exportSalesReport(format, {
+              scopeLabel,
+              periodLabel: PERIOD_LABELS[period],
+              netLabel,
+              gross: costs.gross,
+              net: s.sales,
+              count: filtered.length,
+              target: s.target,
+              pct,
+              status: KPI_STATUS_LABELS[status],
+              perEmp: s.perEmp,
+            })
+          }
+        />
+      }
+    >
       {targetsError && <p className="text-destructive">Không tải được KPI. Vui lòng thử lại.</p>}
       {loading || targetsLoading ? <p className="py-12 text-muted-foreground">Đang tải dữ liệu...</p> : <>
         <DashboardHero label="Tổng quan doanh thu">
