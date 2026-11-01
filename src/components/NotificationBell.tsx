@@ -68,7 +68,7 @@ export function NotificationBell() {
       }
     }
     // Công nợ sắp đến hạn / quá hạn.
-    const debtAlerts = filtered
+    const debtAlerts = listFiltered
       .filter((r) => outstanding(r) > 0 && debtWarning(r, today) !== "safe")
       .sort((a, b) => a.due_date.localeCompare(b.due_date));
     for (const r of debtAlerts) {
@@ -78,10 +78,11 @@ export function NotificationBell() {
         kind: w,
         title: `Phiếu ${r.voucher_no} ${w === "overdue" ? "đã quá hạn" : "sắp đến hạn"}`,
         detail: `${r.customer || "Chưa có khách hàng"} · Còn nợ ${formatVND(outstanding(r))}`,
+        record: r,
       });
     }
     return items;
-  }, [filtered, scope, targets, today, loading]);
+  }, [listFiltered, listScope, targets, today, loading]);
 
   const newCount = alerts.filter((a) => !seen.includes(a.key)).length;
 
