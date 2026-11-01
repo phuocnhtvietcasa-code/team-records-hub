@@ -4,6 +4,7 @@ import { Download, FileText, Loader2, LogOut, Menu, Settings, TrendingUp, Users,
 import { useEffect, useState } from "react";
 import { Sheet, SheetContent, SheetDescription, SheetTitle, SheetTrigger } from "@/components/ui/sheet";
 import { BrandLogo } from "@/components/Brand";
+import { NotificationBell } from "@/components/NotificationBell";
 import { Button } from "@/components/ui/button";
 import { useOfflineDownload } from "@/hooks/use-offline-download";
 import { sessionExpiredByClose } from "@/lib/remember";

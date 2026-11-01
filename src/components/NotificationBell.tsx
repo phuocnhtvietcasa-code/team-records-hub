@@ -4,7 +4,7 @@ import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { useFilteredRecords } from "@/lib/use-filtered";
 import { useKpiTargets } from "@/lib/data";
-import { debtWarning, formatVND, kpiStatus, netRevenue, outstanding, periodKpi, shortMoneySafe, type Warning } from "@/lib/finance";
+import { debtWarning, formatVND, kpiStatus, netRevenue, outstanding, periodKpi, type Warning } from "@/lib/finance";
 import { cn } from "@/lib/utils";
 
 interface AlertItem {
