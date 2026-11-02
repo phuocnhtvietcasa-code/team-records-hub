@@ -104,16 +104,17 @@ function DebtDashboard() {
   const scopeLabel = scope.length === 1 ? scope[0]?.full_name : `${scope.length} nhân viên`;
 
   // Dữ liệu xuất báo cáo: nhóm theo Nhân viên → Khách hàng/Công trình, tách Công nợ mới / Sắp đến hạn / Quá hạn.
+  // Mọi con số tiền tệ trong báo cáo đều lấy từ "Công nợ còn lại" (remainingDebt).
   const debtGroups = useMemo<DebtReportGroup[]>(
     () =>
       scope
         .map((e) => {
           const byCustomer = new Map<string, { fresh: number; soon: number; overdue: number }>();
-          for (const r of filtered.filter((x) => x.employee_id === e.id && outstanding(x) > 0)) {
+          for (const r of filtered.filter((x) => x.employee_id === e.id && remainingDebt(x) > 0)) {
             const name = r.customer.trim() || r.project.trim() || "Chưa phân loại";
             const cell = byCustomer.get(name) ?? { fresh: 0, soon: 0, overdue: 0 };
             const w = debtWarning(r, today);
-            cell[w === "overdue" ? "overdue" : w === "soon" ? "soon" : "fresh"] += outstanding(r);
+            cell[w === "overdue" ? "overdue" : w === "soon" ? "soon" : "fresh"] += remainingDebt(r);
             byCustomer.set(name, cell);
           }
           return { employee: e.full_name, rows: [...byCustomer].map(([customer, v]) => ({ customer, ...v })) };
@@ -121,6 +122,11 @@ function DebtDashboard() {
         .filter((g) => g.rows.length > 0),
     [filtered, scope, today],
   );
+  const debtTotals = useMemo(() => {
+    let total = 0, soon = 0, overdue = 0;
+    for (const g of debtGroups) for (const r of g.rows) { total += r.fresh + r.soon + r.overdue; soon += r.soon; overdue += r.overdue; }
+    return { total, soon, overdue };
+  }, [debtGroups]);
   const chartTooltip = <Tooltip contentStyle={{ background: "var(--card)", border: "1px solid var(--border)", borderRadius: 8, color: "var(--foreground)", fontSize: 12 }} formatter={(v: number) => formatVND(v)} />;
 
   return (
@@ -135,15 +141,15 @@ function DebtDashboard() {
               return exportDebtReport(format, {
                 scopeLabel: scopeLabel ?? "Tất cả nhân viên",
                 periodLabel: PERIOD_LABELS[period],
-                totalDebt: s.debt,
-                totalSoon: s.buckets.soon,
-                totalOverdue: s.buckets.overdue,
+                totalDebt: debtTotals.total,
+                totalSoon: debtTotals.soon,
+                totalOverdue: debtTotals.overdue,
                 groups: debtGroups,
               });
             }
             // Khoảng ngày tùy chỉnh: phiếu trong phạm vi nhân viên có ngày phiếu nằm trong khoảng.
             const ids = new Set(scope.map((e) => e.id));
-            const rows = allRecords.filter((r) => ids.has(r.employee_id) && inDateRange(r.record_date, range) && outstanding(r) > 0);
+            const rows = allRecords.filter((r) => ids.has(r.employee_id) && inDateRange(r.record_date, range) && remainingDebt(r) > 0);
             const groups = scope
               .map((e) => {
                 const byCustomer = new Map<string, { fresh: number; soon: number; overdue: number }>();
@@ -151,17 +157,17 @@ function DebtDashboard() {
                   const name = r.customer.trim() || r.project.trim() || "Chưa phân loại";
                   const cell = byCustomer.get(name) ?? { fresh: 0, soon: 0, overdue: 0 };
                   const w = debtWarning(r, today);
-                  cell[w === "overdue" ? "overdue" : w === "soon" ? "soon" : "fresh"] += outstanding(r);
+                  cell[w === "overdue" ? "overdue" : w === "soon" ? "soon" : "fresh"] += remainingDebt(r);
                   byCustomer.set(name, cell);
                 }
                 return { employee: e.full_name, rows: [...byCustomer].map(([customer, v]) => ({ customer, ...v })) };
               })
               .filter((g) => g.rows.length > 0);
-            const sumBy = (w: string) => rows.filter((r) => debtWarning(r, today) === w).reduce((a, r) => a + outstanding(r), 0);
+            const sumBy = (w: string) => rows.filter((r) => debtWarning(r, today) === w).reduce((a, r) => a + remainingDebt(r), 0);
             return exportDebtReport(format, {
               scopeLabel: scopeLabel ?? "Tất cả nhân viên",
               periodLabel: dateRangeLabel(range),
-              totalDebt: rows.reduce((a, r) => a + outstanding(r), 0),
+              totalDebt: rows.reduce((a, r) => a + remainingDebt(r), 0),
               totalSoon: sumBy("soon"),
               totalOverdue: sumBy("overdue"),
               groups,
