@@ -20,3 +20,11 @@ it("voucher action opens the corresponding record without enabling writes", () =
   expect(within(dialog).getByLabelText("Số tiền thanh toán")).toBeDisabled();
   expect(within(dialog).getByLabelText("Tiền cọc")).toHaveValue("30.000.000");
 });
+
+it("unpaid tab footer sums every listed remaining debt", () => {
+  const second: SalesRecord = { ...record, id: "r2", voucher_no: "P002", gross: 50_000_000, deposit: 25_000_000, payment_amount: 0 };
+  render(<DebtDetails records={[record, second]} employees={[]} empMap={new Map()} />);
+  fireEvent.mouseDown(screen.getByRole("tab", { name: /Chưa thanh toán/ }), { button: 0 });
+  // remainingDebt: 60.000.000 (P001) + 25.000.000 (P002) = 85.000.000
+  expect(screen.getByTestId("debt-footer-total").textContent).toContain("85.000.000");
+});

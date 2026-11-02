@@ -3,7 +3,7 @@ import { RecordForm } from "@/components/RecordForm";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { Table, TableBody, TableCell, TableFooter, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import type { Employee, SalesRecord } from "@/lib/data";
 import { debtDetailLists } from "@/lib/debt-details";
 import { formatVND, grossPercentage, remainingDebt } from "@/lib/finance";
@@ -45,6 +45,15 @@ export function DebtDetails({ records, employees, empMap }: { records: SalesReco
               })}
               {groups[list.key].length === 0 && <TableRow><TableCell colSpan={list.percent ? 5 : 4} className="py-8 text-center text-muted-foreground">Không có phiếu.</TableCell></TableRow>}
             </TableBody>
+            {list.key === "unpaid" && groups.unpaid.length > 0 && (
+              <TableFooter>
+                <TableRow>
+                  <TableCell colSpan={3} className="font-semibold">Tổng công nợ còn lại</TableCell>
+                  <TableCell data-testid="debt-footer-total" className="text-right whitespace-nowrap tabular-nums font-semibold">{formatVND(groups.unpaid.reduce((a, r) => a + remainingDebt(r), 0))}</TableCell>
+                  <TableCell />
+                </TableRow>
+              </TableFooter>
+            )}
           </Table>
         </TabsContent>)}
       </Tabs>
