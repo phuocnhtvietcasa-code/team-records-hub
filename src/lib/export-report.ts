@@ -143,7 +143,7 @@ export async function exportDebtReport(format: ExportFormat, d: DebtReportData) 
   if (format === "xlsx") {
     const wb = utils.book_new();
     const ws = utils.aoa_to_sheet([["BÁO CÁO CÔNG NỢ — VIETCASA"], [], ...summary, [], head, ...rows]);
-    ws["!cols"] = [{ wch: 24 }, { wch: 32 }, { wch: 20 }, { wch: 20 }, { wch: 20 }];
+    ws["!cols"] = [{ wch: 24 }, { wch: 32 }, { wch: 20 }, { wch: 20 }, { wch: 20 }, { wch: 20 }];
     utils.book_append_sheet(wb, ws, "Công nợ");
     writeFile(wb, `${base}.xlsx`);
     return;
