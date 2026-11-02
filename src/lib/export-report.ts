@@ -112,13 +112,26 @@ export interface DebtReportData {
 }
 
 export async function exportDebtReport(format: ExportFormat, d: DebtReportData) {
-  const head = ["Nhân viên", "Khách hàng / Công trình", "Công nợ mới", "Sắp đến hạn", "Quá hạn"];
+  const head = ["Nhân viên", "Khách hàng / Công trình", "Công nợ mới", "Sắp đến hạn", "Quá hạn", "Tổng"];
   const rows: string[][] = [];
   for (const g of d.groups) {
     g.rows.forEach((r, i) => {
-      rows.push([i === 0 ? g.employee : "", r.customer, formatVND(r.fresh), formatVND(r.soon), formatVND(r.overdue)]);
+      rows.push([i === 0 ? g.employee : "", r.customer, formatVND(r.fresh), formatVND(r.soon), formatVND(r.overdue), formatVND(r.fresh + r.soon + r.overdue)]);
     });
   }
+  // Dòng "Tổng" cuối bảng: cộng dồn theo chiều dọc cho mọi cột số tiền.
+  const totals = d.groups.reduce(
+    (acc, g) => {
+      for (const r of g.rows) {
+        acc.fresh += r.fresh;
+        acc.soon += r.soon;
+        acc.overdue += r.overdue;
+      }
+      return acc;
+    },
+    { fresh: 0, soon: 0, overdue: 0 },
+  );
+  rows.push(["Tổng", "", formatVND(totals.fresh), formatVND(totals.soon), formatVND(totals.overdue), formatVND(totals.fresh + totals.soon + totals.overdue)]);
   const summary: [string, string][] = [
     ["Phạm vi", d.scopeLabel],
     ["Kỳ báo cáo", d.periodLabel],
@@ -130,7 +143,7 @@ export async function exportDebtReport(format: ExportFormat, d: DebtReportData) 
   if (format === "xlsx") {
     const wb = utils.book_new();
     const ws = utils.aoa_to_sheet([["BÁO CÁO CÔNG NỢ — VIETCASA"], [], ...summary, [], head, ...rows]);
-    ws["!cols"] = [{ wch: 24 }, { wch: 32 }, { wch: 20 }, { wch: 20 }, { wch: 20 }];
+    ws["!cols"] = [{ wch: 24 }, { wch: 32 }, { wch: 20 }, { wch: 20 }, { wch: 20 }, { wch: 20 }];
     utils.book_append_sheet(wb, ws, "Công nợ");
     writeFile(wb, `${base}.xlsx`);
     return;
