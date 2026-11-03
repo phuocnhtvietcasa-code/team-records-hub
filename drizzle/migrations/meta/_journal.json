@@ -29,6 +29,13 @@
       "when": 1793425890083,
       "tag": "0003_sales_records_admin_only_write",
       "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1793680238720,
+      "tag": "0004_add_director_role",
+      "breakpoints": true
     }
   ]
 }
