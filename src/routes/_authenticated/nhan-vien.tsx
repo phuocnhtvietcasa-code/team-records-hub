@@ -2,7 +2,7 @@ import { createFileRoute } from "@tanstack/react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { toast } from "sonner";
-import { Pencil, Plus, Trash2 } from "lucide-react";
+import { KeyRound, Pencil, Plus, Trash2 } from "lucide-react";
 import { supabase } from "@/integrations/supabase/client";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -174,6 +174,17 @@ function UserRoles({ employees }: { employees: Employee[] }) {
   const { me } = useMe();
   const meId = me?.id;
   const [delUser, setDelUser] = useState<{ user_id: string; email: string } | null>(null);
+  const [pwUser, setPwUser] = useState<{ user_id: string; email: string } | null>(null);
+  const [pw, setPw] = useState("");
+  const [pwSaving, setPwSaving] = useState(false);
+  async function resetPassword() {
+    if (!pwUser || pwSaving) return;
+    if (pw.length < 6) { toast.error("Mật khẩu phải có ít nhất 6 ký tự"); return; }
+    setPwSaving(true);
+    const { error } = await supabase.rpc("admin_reset_password", { _user_id: pwUser.user_id, _password: pw });
+    setPwSaving(false);
+    if (error) toast.error(error.message); else { toast.success("Đã đặt lại mật khẩu"); setPwUser(null); setPw(""); }
+  }
   async function deleteUser() {
     if (!delUser) return;
     const { error } = await supabase.rpc("admin_delete_user", { _user_id: delUser.user_id });
@@ -236,6 +247,9 @@ function UserRoles({ employees }: { employees: Employee[] }) {
                 </Select>
               </td>
               <td className="py-2 text-right">
+                <Button size="icon" variant="ghost" aria-label={`Đặt lại mật khẩu ${u.email}`} title="Đặt lại mật khẩu" onClick={() => { setPwUser(u); setPw(""); }}>
+                  <KeyRound className="h-4 w-4" />
+                </Button>
                 {u.user_id !== meId && (
                   <Button size="icon" variant="ghost" aria-label={`Xóa tài khoản ${u.email}`} className="text-destructive hover:text-destructive" onClick={() => setDelUser(u)}>
                     <Trash2 className="h-4 w-4" />
@@ -247,6 +261,19 @@ function UserRoles({ employees }: { employees: Employee[] }) {
         </tbody>
       </table>
       </div>
+      <Dialog open={!!pwUser} onOpenChange={(o) => { if (!o) { setPwUser(null); setPw(""); } }}>
+        <DialogContent>
+          <DialogHeader><DialogTitle>Đặt lại mật khẩu</DialogTitle></DialogHeader>
+          <form className="space-y-3" onSubmit={(ev) => { ev.preventDefault(); resetPassword(); }}>
+            <p className="text-sm text-muted-foreground">{pwUser?.email}</p>
+            <div className="space-y-1">
+              <Label htmlFor="new-password">Mật khẩu mới</Label>
+              <Input id="new-password" type="password" autoComplete="new-password" minLength={6} required value={pw} onChange={(e) => setPw(e.target.value)} />
+            </div>
+            <Button type="submit" className="w-full" disabled={pwSaving}>{pwSaving ? "Đang lưu..." : "Lưu"}</Button>
+          </form>
+        </DialogContent>
+      </Dialog>
       <AlertDialog open={!!delUser} onOpenChange={(o) => !o && setDelUser(null)}>
         <AlertDialogContent>
           <AlertDialogHeader>
