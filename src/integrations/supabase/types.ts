@@ -188,6 +188,7 @@ export type Database = {
       [_ in never]: never
     }
     Functions: {
+      admin_delete_user: { Args: { _user_id: string }; Returns: undefined }
       admin_link_employee: {
         Args: { _employee_id: string; _user_id: string }
         Returns: undefined
