@@ -188,6 +188,7 @@ export type Database = {
       [_ in never]: never
     }
     Functions: {
+      admin_delete_user: { Args: { _user_id: string }; Returns: undefined }
       admin_link_employee: {
         Args: { _employee_id: string; _user_id: string }
         Returns: undefined
@@ -220,7 +221,7 @@ export type Database = {
       is_manager_or_admin: { Args: { _user_id: string }; Returns: boolean }
     }
     Enums: {
-      app_role: "admin" | "manager" | "staff"
+      app_role: "admin" | "manager" | "staff" | "director"
     }
     CompositeTypes: {
       [_ in never]: never
@@ -348,7 +349,7 @@ export type CompositeTypes<
 export const Constants = {
   public: {
     Enums: {
-      app_role: ["admin", "manager", "staff"],
+      app_role: ["admin", "manager", "staff", "director"],
     },
   },
 } as const
