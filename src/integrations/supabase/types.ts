@@ -202,6 +202,10 @@ export type Database = {
           user_id: string
         }[]
       }
+      admin_reset_password: {
+        Args: { _password: string; _user_id: string }
+        Returns: undefined
+      }
       admin_set_role: {
         Args: {
           _role: Database["public"]["Enums"]["app_role"]
