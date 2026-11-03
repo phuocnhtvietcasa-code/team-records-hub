@@ -43,6 +43,13 @@
       "when": 1793680256303,
       "tag": "0005_director_read_and_admin_delete_user",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1793680825882,
+      "tag": "0006_admin_reset_password",
+      "breakpoints": true
     }
   ]
 }
