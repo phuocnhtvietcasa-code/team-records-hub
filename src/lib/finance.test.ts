@@ -297,3 +297,16 @@ describe("custom export date range", () => {
     expect(dateRangeLabel({ from: "2026-03-05", to: "2026-03-10" })).toBe("05/03/2026 – 10/03/2026");
   });
 });
+
+describe("director role", () => {
+  const emps = [
+    { id: "a", team: "T1", team_role: "member" },
+    { id: "b", team: "T2", team_role: "member" },
+  ];
+  it("sees every employee but cannot write", async () => {
+    const f = await import("./finance");
+    expect(f.readableEmployees(emps, "director", emps[0]).length).toBe(2);
+    expect(f.recordScopeEmployees(emps, "director", emps[0]).length).toBe(2);
+    expect(f.canWriteRecords("director")).toBe(false);
+  });
+});
