@@ -11,6 +11,7 @@ export type AppRole = Database["public"]["Enums"]["app_role"];
 export const ROLE_LABELS: Record<AppRole, string> = {
   admin: "Admin",
   manager: "Quản lý",
+  director: "Ban Giám Đốc",
   staff: "Nhân viên",
 };
 
@@ -25,7 +26,7 @@ export const meQuery = queryOptions({
       supabase.from("employees").select("*").eq("user_id", user.id).maybeSingle(),
     ]);
     const r = (roles ?? []).map((x) => x.role);
-    const role: AppRole = r.includes("admin") ? "admin" : r.includes("manager") ? "manager" : "staff";
+    const role: AppRole = r.includes("admin") ? "admin" : r.includes("manager") ? "manager" : r.includes("director") ? "director" : "staff";
     return { id: user.id, email: user.email ?? "", role, employee: emp as Employee | null };
   },
 });
@@ -37,7 +38,7 @@ export function useMe() {
     me: data,
     role,
     isAdmin: role === "admin",
-    canManage: role === "admin" || role === "manager",
+    canManage: role === "admin" || role === "manager" || role === "director",
     canWrite: canWriteRecords(role),
   };
 }

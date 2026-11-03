@@ -115,12 +115,12 @@ export interface TeamEmployee {
 }
 /** Dashboard scope: Admin/Quản lý xem toàn công ty; Nhân viên chỉ xem số liệu cá nhân. */
 export function readableEmployees<T extends TeamEmployee>(employees: T[], role: string, own: TeamEmployee | null | undefined): T[] {
-  if (role === "admin" || role === "manager") return employees;
+  if (role === "admin" || role === "manager" || role === "director") return employees;
   return employees.filter((e) => e.id === own?.id);
 }
 /** Records list scope: Admin xem tất cả; Quản lý xem phiếu của mình và nhân viên cùng team; Nhân viên chỉ xem phiếu của mình. */
 export function recordScopeEmployees<T extends TeamEmployee>(employees: T[], role: string, own: TeamEmployee | null | undefined): T[] {
-  if (role === "admin") return employees;
+  if (role === "admin" || role === "director") return employees;
   if (role === "manager") {
     return employees.filter((e) => e.id === own?.id || (own != null && own.team.trim() !== "" && e.team === own.team));
   }

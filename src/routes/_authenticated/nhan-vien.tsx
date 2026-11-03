@@ -171,6 +171,14 @@ function EmployeesPage() {
 
 function UserRoles({ employees }: { employees: Employee[] }) {
   const qc = useQueryClient();
+  const { me } = useMe();
+  const meId = me?.id;
+  const [delUser, setDelUser] = useState<{ user_id: string; email: string } | null>(null);
+  async function deleteUser() {
+    if (!delUser) return;
+    const { error } = await supabase.rpc("admin_delete_user", { _user_id: delUser.user_id });
+    if (error) toast.error(error.message); else { toast.success("Đã xóa tài khoản"); setDelUser(null); refresh(); }
+  }
   const { data: users = [] } = useQuery({
     queryKey: ["admin-users"],
     queryFn: async () => {
@@ -189,11 +197,11 @@ function UserRoles({ employees }: { employees: Employee[] }) {
     <div className="rounded-xl border bg-card p-5 shadow-card">
       <h2 className="mb-1 text-lg font-semibold">Tài khoản & phân quyền</h2>
       <p className="mb-4 text-sm text-muted-foreground">
-        Admin: toàn quyền · Quản lý: chỉ xem toàn bộ dữ liệu · Nhân viên: chỉ phiếu của mình (cần liên kết hồ sơ nhân viên).
+        Admin: toàn quyền · Ban Giám Đốc: chỉ xem toàn bộ dữ liệu · Quản lý: chỉ xem toàn bộ dữ liệu · Nhân viên: chỉ phiếu của mình (cần liên kết hồ sơ nhân viên).
       </p>
       <div className="min-w-0 max-w-full overflow-x-auto overscroll-x-contain" tabIndex={0} role="region" aria-label="Tài khoản và phân quyền">
       <table className="w-full min-w-[640px] text-sm">
-        <thead className="text-left text-xs text-muted-foreground"><tr><th className="py-2">Email</th><th>Vai trò</th><th>Hồ sơ nhân viên</th></tr></thead>
+        <thead className="text-left text-xs text-muted-foreground"><tr><th className="py-2">Email</th><th>Vai trò</th><th>Hồ sơ nhân viên</th><th></th></tr></thead>
         <tbody>
           {users.map((u) => (
             <tr key={u.user_id} className="border-t">
@@ -227,11 +235,30 @@ function UserRoles({ employees }: { employees: Employee[] }) {
                   </SelectContent>
                 </Select>
               </td>
+              <td className="py-2 text-right">
+                {u.user_id !== meId && (
+                  <Button size="icon" variant="ghost" aria-label={`Xóa tài khoản ${u.email}`} className="text-destructive hover:text-destructive" onClick={() => setDelUser(u)}>
+                    <Trash2 className="h-4 w-4" />
+                  </Button>
+                )}
+              </td>
             </tr>
           ))}
         </tbody>
       </table>
       </div>
+      <AlertDialog open={!!delUser} onOpenChange={(o) => !o && setDelUser(null)}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Xóa tài khoản này?</AlertDialogTitle>
+            <AlertDialogDescription>{delUser?.email}: tài khoản sẽ bị xóa khỏi hệ thống và không thể đăng nhập nữa. Hồ sơ nhân viên và phiếu được giữ nguyên.</AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Hủy</AlertDialogCancel>
+            <Button variant="destructive" onClick={deleteUser}><Trash2 className="h-4 w-4" />Xóa tài khoản</Button>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </div>
   );
 }
