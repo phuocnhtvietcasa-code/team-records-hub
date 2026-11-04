@@ -102,13 +102,15 @@ describe("Chuông thông báo: badge chưa đọc, sắp xếp và đánh dấu 
     fireEvent.click(item);
 
     // Modal chi tiết phiếu vẫn mở đúng phiếu vừa bấm.
-    expect(screen.getByRole("dialog")).toHaveTextContent("Chi tiết phiếu QC-001");
+    const dialog = screen.getByRole("dialog");
+    expect(dialog).toHaveTextContent("Chi tiết phiếu QC-001");
+    fireEvent.keyDown(dialog, { key: "Escape" });
+
     // Badge tự giảm còn 1.
     expect(badge()).toHaveAccessibleName("Thông báo (1 mới)");
     expect(badge()).toHaveTextContent("1");
 
-    // Đóng modal, mở lại danh sách: QC-001 đã đọc nên xuống cuối và không còn đậm.
-    fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
+    // Mở lại danh sách: QC-001 đã đọc nên xuống cuối và không còn đậm.
     fireEvent.click(badge());
     const after = screen.getAllByRole("listitem");
     expect(after.at(-1)).toBe(screen.getByText("Phiếu QC-001 đã quá hạn").closest("li"));
@@ -123,7 +125,7 @@ describe("Chuông thông báo: badge chưa đọc, sắp xếp và đánh dấu 
     // KPI không có phiếu: bấm vẫn đánh dấu đã đọc, danh sách vẫn mở.
     fireEvent.click(screen.getByText("Nhân viên A chưa đạt KPI tháng").closest("li")!);
     expect(badge()).toHaveAccessibleName("Thông báo (2 mới)");
-    // Bấm phiếu quá hạn (danh sách còn mở) → mở modal chi tiết.
+    // Bấm phiếu quá hạn (danh sách còn mở) → mở modal chi tiết; đóng modal rồi bấm phiếu còn lại.
     fireEvent.click(screen.getByText("Phiếu QC-001 đã quá hạn").closest("li")!);
     fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
     fireEvent.click(badge());
