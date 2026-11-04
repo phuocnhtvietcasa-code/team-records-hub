@@ -89,12 +89,28 @@ export function NotificationBell() {
     return items;
   }, [listFiltered, listScope, targets, today, loading]);
 
+  // Số thông báo CHƯA ĐỌC (chưa từng bấm xem) — hiển thị trên badge của chuông.
   const newCount = alerts.filter((a) => !seen.includes(a.key)).length;
 
+  // Sắp xếp: thông báo chưa đọc lên đầu, đã đọc xuống cuối (giữ thứ tự cũ trong từng nhóm).
+  const ordered = useMemo(
+    () => [...alerts].sort((a, b) => Number(seen.includes(a.key)) - Number(seen.includes(b.key))),
+    [alerts, seen],
+  );
+
+  // Bấm vào một thông báo → đánh dấu ĐÃ ĐỌC (badge tự giảm, chữ hết đậm).
+  function markRead(key: string) {
+    if (seen.includes(key)) return;
+    const next = [...seen, key].slice(-500);
+    setSeen(next);
+    localStorage.setItem(SEEN_KEY, JSON.stringify(next));
+  }
+
   // Bắn thông báo hệ thống cho cảnh báo mới (đã được cấp quyền).
+  // Dùng danh sách "đã bắn" riêng để không tự đánh dấu thông báo là đã đọc.
   useEffect(() => {
     if (permission !== "granted" || loading || alerts.length === 0) return;
-    const fresh = alerts.filter((a) => !seen.includes(a.key));
+    const fresh = alerts.filter((a) => !pushed.includes(a.key));
     if (fresh.length === 0) return;
     const shown = fresh.slice(0, 3);
     for (const a of shown) {
@@ -104,9 +120,9 @@ export function NotificationBell() {
         /* một số trình duyệt chặn tạo Notification ngoài sự kiện người dùng */
       }
     }
-    const next = [...seen, ...fresh.map((a) => a.key)].slice(-500);
-    setSeen(next);
-    localStorage.setItem(SEEN_KEY, JSON.stringify(next));
+    const next = [...pushed, ...fresh.map((a) => a.key)].slice(-500);
+    setPushed(next);
+    localStorage.setItem(PUSHED_KEY, JSON.stringify(next));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [alerts, permission, loading]);
 
