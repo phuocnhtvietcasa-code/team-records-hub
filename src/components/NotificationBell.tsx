@@ -25,11 +25,14 @@ const KIND_STYLE: Record<AlertItem["kind"], string> = {
 };
 const KIND_LABEL: Record<AlertItem["kind"], string> = { kpi: "KPI chưa đạt", soon: "Sắp đến hạn", overdue: "Quá hạn" };
 
+// "vietcasa-notif-seen": các thông báo người dùng đã bấm xem (đánh dấu ĐÃ ĐỌC).
 const SEEN_KEY = "vietcasa-notif-seen";
+// "vietcasa-notif-pushed": các thông báo đã bắn thông báo hệ thống (chống lặp).
+const PUSHED_KEY = "vietcasa-notif-pushed";
 
-function loadSeen(): string[] {
+function loadKeys(key: string): string[] {
   try {
-    return JSON.parse(localStorage.getItem(SEEN_KEY) ?? "[]") as string[];
+    return JSON.parse(localStorage.getItem(key) ?? "[]") as string[];
   } catch {
     return [];
   }
@@ -44,10 +47,12 @@ export function NotificationBell() {
   const [detail, setDetail] = useState<SalesRecord | null>(null);
   const [permission, setPermission] = useState<NotificationPermission | "unsupported">("default");
   const [seen, setSeen] = useState<string[]>([]);
+  const [pushed, setPushed] = useState<string[]>([]);
 
   useEffect(() => {
     setPermission(typeof Notification === "undefined" ? "unsupported" : Notification.permission);
-    setSeen(loadSeen());
+    setSeen(loadKeys(SEEN_KEY));
+    setPushed(loadKeys(PUSHED_KEY));
   }, []);
 
   const alerts = useMemo<AlertItem[]>(() => {
