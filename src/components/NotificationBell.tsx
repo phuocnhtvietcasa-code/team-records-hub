@@ -25,11 +25,14 @@ const KIND_STYLE: Record<AlertItem["kind"], string> = {
 };
 const KIND_LABEL: Record<AlertItem["kind"], string> = { kpi: "KPI chưa đạt", soon: "Sắp đến hạn", overdue: "Quá hạn" };
 
+// "vietcasa-notif-seen": các thông báo người dùng đã bấm xem (đánh dấu ĐÃ ĐỌC).
 const SEEN_KEY = "vietcasa-notif-seen";
+// "vietcasa-notif-pushed": các thông báo đã bắn thông báo hệ thống (chống lặp).
+const PUSHED_KEY = "vietcasa-notif-pushed";
 
-function loadSeen(): string[] {
+function loadKeys(key: string): string[] {
   try {
-    return JSON.parse(localStorage.getItem(SEEN_KEY) ?? "[]") as string[];
+    return JSON.parse(localStorage.getItem(key) ?? "[]") as string[];
   } catch {
     return [];
   }
@@ -44,10 +47,12 @@ export function NotificationBell() {
   const [detail, setDetail] = useState<SalesRecord | null>(null);
   const [permission, setPermission] = useState<NotificationPermission | "unsupported">("default");
   const [seen, setSeen] = useState<string[]>([]);
+  const [pushed, setPushed] = useState<string[]>([]);
 
   useEffect(() => {
     setPermission(typeof Notification === "undefined" ? "unsupported" : Notification.permission);
-    setSeen(loadSeen());
+    setSeen(loadKeys(SEEN_KEY));
+    setPushed(loadKeys(PUSHED_KEY));
   }, []);
 
   const alerts = useMemo<AlertItem[]>(() => {
@@ -84,12 +89,28 @@ export function NotificationBell() {
     return items;
   }, [listFiltered, listScope, targets, today, loading]);
 
+  // Số thông báo CHƯA ĐỌC (chưa từng bấm xem) — hiển thị trên badge của chuông.
   const newCount = alerts.filter((a) => !seen.includes(a.key)).length;
 
+  // Sắp xếp: thông báo chưa đọc lên đầu, đã đọc xuống cuối (giữ thứ tự cũ trong từng nhóm).
+  const ordered = useMemo(
+    () => [...alerts].sort((a, b) => Number(seen.includes(a.key)) - Number(seen.includes(b.key))),
+    [alerts, seen],
+  );
+
+  // Bấm vào một thông báo → đánh dấu ĐÃ ĐỌC (badge tự giảm, chữ hết đậm).
+  function markRead(key: string) {
+    if (seen.includes(key)) return;
+    const next = [...seen, key].slice(-500);
+    setSeen(next);
+    localStorage.setItem(SEEN_KEY, JSON.stringify(next));
+  }
+
   // Bắn thông báo hệ thống cho cảnh báo mới (đã được cấp quyền).
+  // Dùng danh sách "đã bắn" riêng để không tự đánh dấu thông báo là đã đọc.
   useEffect(() => {
     if (permission !== "granted" || loading || alerts.length === 0) return;
-    const fresh = alerts.filter((a) => !seen.includes(a.key));
+    const fresh = alerts.filter((a) => !pushed.includes(a.key));
     if (fresh.length === 0) return;
     const shown = fresh.slice(0, 3);
     for (const a of shown) {
@@ -99,9 +120,9 @@ export function NotificationBell() {
         /* một số trình duyệt chặn tạo Notification ngoài sự kiện người dùng */
       }
     }
-    const next = [...seen, ...fresh.map((a) => a.key)].slice(-500);
-    setSeen(next);
-    localStorage.setItem(SEEN_KEY, JSON.stringify(next));
+    const next = [...pushed, ...fresh.map((a) => a.key)].slice(-500);
+    setPushed(next);
+    localStorage.setItem(PUSHED_KEY, JSON.stringify(next));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [alerts, permission, loading]);
 
@@ -142,7 +163,7 @@ export function NotificationBell() {
           )}
         </div>
         <ul className="max-h-96 divide-y overflow-y-auto">
-          {alerts.map((a) => {
+          {ordered.map((a) => {
             const Icon = KIND_ICON[a.kind];
             const isNew = !seen.includes(a.key);
             return (
@@ -150,6 +171,7 @@ export function NotificationBell() {
                 key={a.key}
                 className={cn("flex items-start gap-3 px-4 py-3", isNew && "bg-muted/50", a.record && "cursor-pointer hover:bg-muted/70")}
                 onClick={() => {
+                  markRead(a.key);
                   if (!a.record) return;
                   setDetail(a.record);
                   setOpen(false);
@@ -159,7 +181,7 @@ export function NotificationBell() {
                   <Icon className="size-4" />
                 </span>
                 <div className="min-w-0">
-                  <p className="break-words text-xs font-semibold">{a.title}</p>
+                  <p className={cn("break-words text-xs", isNew ? "font-bold" : "font-semibold")}>{a.title}</p>
                   <p className="mt-1 break-words text-[11px] text-muted-foreground">{a.detail}</p>
                   <p className="mt-1 text-[10px] font-medium text-muted-foreground/80">{KIND_LABEL[a.kind]}</p>
                 </div>
