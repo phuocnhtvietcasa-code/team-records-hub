@@ -163,7 +163,7 @@ export function NotificationBell() {
           )}
         </div>
         <ul className="max-h-96 divide-y overflow-y-auto">
-          {alerts.map((a) => {
+          {ordered.map((a) => {
             const Icon = KIND_ICON[a.kind];
             const isNew = !seen.includes(a.key);
             return (
@@ -171,6 +171,7 @@ export function NotificationBell() {
                 key={a.key}
                 className={cn("flex items-start gap-3 px-4 py-3", isNew && "bg-muted/50", a.record && "cursor-pointer hover:bg-muted/70")}
                 onClick={() => {
+                  markRead(a.key);
                   if (!a.record) return;
                   setDetail(a.record);
                   setOpen(false);
@@ -180,7 +181,7 @@ export function NotificationBell() {
                   <Icon className="size-4" />
                 </span>
                 <div className="min-w-0">
-                  <p className="break-words text-xs font-semibold">{a.title}</p>
+                  <p className={cn("break-words text-xs", isNew ? "font-bold" : "font-semibold")}>{a.title}</p>
                   <p className="mt-1 break-words text-[11px] text-muted-foreground">{a.detail}</p>
                   <p className="mt-1 text-[10px] font-medium text-muted-foreground/80">{KIND_LABEL[a.kind]}</p>
                 </div>
