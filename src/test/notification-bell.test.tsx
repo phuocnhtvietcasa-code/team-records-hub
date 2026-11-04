@@ -130,6 +130,7 @@ describe("Chuông thông báo: badge chưa đọc, sắp xếp và đánh dấu 
     fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
     fireEvent.click(badge());
     fireEvent.click(screen.getByText("Phiếu SM-002 sắp đến hạn").closest("li")!);
+    fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
     expect(badge()).toHaveAccessibleName("Thông báo");
     expect(badge()).not.toHaveTextContent("0");
   });
