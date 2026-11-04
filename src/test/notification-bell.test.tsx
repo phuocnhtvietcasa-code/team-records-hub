@@ -84,26 +84,31 @@ describe("Chuông thông báo: badge chưa đọc, sắp xếp và đánh dấu 
     expect(bell).toHaveTextContent("3");
   });
 
-  it("bấm vào một thông báo: badge giảm, chữ hết đậm và thẻ tụt xuống dưới nhóm chưa đọc", () => {
+  it("đưa thông báo chưa đọc lên đầu; bấm vào phiếu thì badge giảm, hết đậm và tụt xuống cuối", () => {
+    // KPI đã được bấm xem từ trước → phải nằm dưới các phiếu chưa đọc.
+    localStorage.setItem("vietcasa-notif-seen", JSON.stringify(["kpi-e1-2026-9"]));
     render(<NotificationBell />);
+    expect(badge()).toHaveAccessibleName("Thông báo (2 mới)");
     fireEvent.click(badge());
 
+    const items = screen.getAllByRole("listitem");
     const title = screen.getByText("Phiếu QC-001 đã quá hạn");
     const item = title.closest("li")!;
+    expect(items[0]).toBe(item); // chưa đọc lên đầu
+    expect(items.at(-1)).toBe(screen.getByText("Nhân viên A chưa đạt KPI tháng").closest("li")); // đã đọc xuống cuối
     expect(title).toHaveClass("font-bold");
     expect(item).toHaveClass("bg-muted/50");
-    const items = screen.getAllByRole("listitem");
-    expect(items[0]).toBe(item);
 
     fireEvent.click(item);
 
     // Modal chi tiết phiếu vẫn mở đúng phiếu vừa bấm.
     expect(screen.getByRole("dialog")).toHaveTextContent("Chi tiết phiếu QC-001");
-    // Badge tự giảm còn 2.
-    expect(badge()).toHaveAccessibleName("Thông báo (2 mới)");
-    expect(badge()).toHaveTextContent("2");
+    // Badge tự giảm còn 1.
+    expect(badge()).toHaveAccessibleName("Thông báo (1 mới)");
+    expect(badge()).toHaveTextContent("1");
 
-    // Mở lại danh sách: QC-001 đã đọc nên xuống cuối và không còn đậm.
+    // Đóng modal, mở lại danh sách: QC-001 đã đọc nên xuống cuối và không còn đậm.
+    fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
     fireEvent.click(badge());
     const after = screen.getAllByRole("listitem");
     expect(after.at(-1)).toBe(screen.getByText("Phiếu QC-001 đã quá hạn").closest("li"));
@@ -115,10 +120,12 @@ describe("Chuông thông báo: badge chưa đọc, sắp xếp và đánh dấu 
   it("bấm hết thông báo thì badge biến mất", () => {
     render(<NotificationBell />);
     fireEvent.click(badge());
+    // KPI không có phiếu: bấm vẫn đánh dấu đã đọc, danh sách vẫn mở.
     fireEvent.click(screen.getByText("Nhân viên A chưa đạt KPI tháng").closest("li")!);
     expect(badge()).toHaveAccessibleName("Thông báo (2 mới)");
-    fireEvent.click(badge());
+    // Bấm phiếu quá hạn (danh sách còn mở) → mở modal chi tiết.
     fireEvent.click(screen.getByText("Phiếu QC-001 đã quá hạn").closest("li")!);
+    fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
     fireEvent.click(badge());
     fireEvent.click(screen.getByText("Phiếu SM-002 sắp đến hạn").closest("li")!);
     expect(badge()).toHaveAccessibleName("Thông báo");
