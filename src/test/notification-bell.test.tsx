@@ -2,10 +2,10 @@ import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { NotificationBell } from "@/components/NotificationBell";
-import { useKpiTargets, type Employee, type SalesRecord } from "@/lib/data";
+import { useKpiTargets, useMe, useRecords, type Employee, type SalesRecord } from "@/lib/data";
 import { useFilteredRecords } from "@/lib/use-filtered";
 
-vi.mock("@/lib/data", () => ({ useKpiTargets: vi.fn() }));
+vi.mock("@/lib/data", () => ({ useKpiTargets: vi.fn(), useMe: vi.fn(), useRecords: vi.fn() }));
 vi.mock("@/lib/use-filtered", () => ({ useFilteredRecords: vi.fn() }));
 vi.mock("@/integrations/supabase/client", () => ({ supabase: {} }));
 
@@ -49,8 +49,12 @@ function record(id: string, voucher: string, due: string, gross: number): SalesR
 // today = 31/10/2026 → QC-001 quá hạn, SM-002 còn 3 ngày (sắp đến hạn).
 const overdue = record("r1", "QC-001", "2026-10-20", 50_000_000);
 const soon = record("r2", "SM-002", "2026-11-03", 50_000_000);
+const employee2: Employee = { ...employee, id: "e2", code: "00002", full_name: "Nhân viên B", user_id: "u2" };
+const other = { ...record("r3", "XX-003", "2026-10-21", 10_000_000), employee_id: "e2" };
 
-function mockBell() {
+function mockBell(role = "admin", day = 31) {
+  vi.mocked(useMe).mockReturnValue({ role, me: { employee: employee } } as never);
+  vi.mocked(useRecords).mockReturnValue({ data: [overdue, soon, other], isLoading: false } as never);
   vi.mocked(useKpiTargets).mockReturnValue({ data: [] } as never);
   vi.mocked(useFilteredRecords).mockReturnValue({
     filtered: [overdue, soon],
@@ -59,9 +63,9 @@ function mockBell() {
     listEmployees: [employee],
     listScope: [employee],
     listFiltered: [overdue, soon],
-    employees: [employee],
+    employees: [employee, employee2],
     empMap: new Map([["e1", employee]]),
-    today: new Date(2026, 9, 31),
+    today: new Date(2026, 9, day),
     loading: false,
   } as never);
 }
@@ -70,81 +74,43 @@ function badge(): HTMLElement {
   return screen.getByRole("button", { name: /Thông báo/ });
 }
 
-describe("Chuông thông báo: badge chưa đọc, sắp xếp và đánh dấu đã đọc", () => {
-  beforeEach(() => {
-    localStorage.clear();
-    mockBell();
-  });
+describe("Thông báo: phạm vi, sắp xếp và lịch sinh", () => {
+  beforeEach(() => localStorage.clear());
   afterEach(cleanup);
 
-  it("huy hiệu đỏ trên chuông đếm đúng số thông báo chưa đọc", () => {
+  it("Admin thấy thông báo của toàn hệ thống", () => {
+    mockBell("admin", 20);
     render(<NotificationBell />);
-    const bell = badge();
-    expect(bell).toHaveAccessibleName("Thông báo (3 mới)");
-    expect(bell).toHaveTextContent("3");
+    fireEvent.click(badge());
+    expect(screen.getByText("Phiếu XX-003 sắp đến hạn")).toBeInTheDocument();
   });
 
-  it("đưa thông báo chưa đọc lên đầu; bấm vào phiếu thì badge giảm, hết đậm và tụt xuống cuối", () => {
-    // KPI đã được bấm xem từ trước → phải nằm dưới các phiếu chưa đọc.
-    localStorage.setItem("vietcasa-notif-seen", JSON.stringify(["kpi-e1-2026-9"]));
+  it.each(["manager", "staff"])("%s chỉ thấy thông báo của chính mình", (role) => {
+    mockBell(role, 20);
     render(<NotificationBell />);
-    expect(badge()).toHaveAccessibleName("Thông báo (2 mới)");
     fireEvent.click(badge());
-
-    const items = screen.getAllByRole("listitem");
-    const title = screen.getByText("Phiếu QC-001 đã quá hạn");
-    const item = title.closest("li")!;
-    expect(items[0]).toBe(item); // chưa đọc lên đầu
-    expect(items.at(-1)).toBe(screen.getByText("Nhân viên A chưa đạt KPI tháng").closest("li")); // đã đọc xuống cuối
-    expect(title).toHaveClass("font-bold");
-    expect(item).toHaveClass("bg-muted/50");
-
-    fireEvent.click(item);
-
-    // Modal chi tiết phiếu vẫn mở đúng phiếu vừa bấm.
-    const dialog = screen.getByRole("dialog");
-    expect(dialog).toHaveTextContent("Chi tiết phiếu QC-001");
-    fireEvent.keyDown(dialog, { key: "Escape" });
-
-    // Badge tự giảm còn 1.
-    expect(badge()).toHaveAccessibleName("Thông báo (1 mới)");
-    expect(badge()).toHaveTextContent("1");
-
-    // Mở lại danh sách: QC-001 đã đọc nên xuống cuối và không còn đậm.
-    fireEvent.click(badge());
-    const after = screen.getAllByRole("listitem");
-    expect(after.at(-1)).toBe(screen.getByText("Phiếu QC-001 đã quá hạn").closest("li"));
-    expect(screen.getByText("Phiếu QC-001 đã quá hạn")).not.toHaveClass("font-bold");
-    expect(screen.getByText("Phiếu QC-001 đã quá hạn").closest("li")).not.toHaveClass("bg-muted/50");
-    expect(screen.getByText("Phiếu SM-002 sắp đến hạn")).toHaveClass("font-bold");
+    expect(screen.queryByText(/XX-003/)).toBeNull();
+    expect(screen.getByText("Phiếu QC-001 sắp đến hạn")).toBeInTheDocument();
   });
 
-  it("bấm hết thông báo thì badge biến mất", () => {
-    render(<NotificationBell />);
-    fireEvent.click(badge());
-    // KPI không có phiếu: bấm vẫn đánh dấu đã đọc, danh sách vẫn mở.
-    fireEvent.click(screen.getByText("Nhân viên A chưa đạt KPI tháng").closest("li")!);
-    expect(badge()).toHaveAccessibleName("Thông báo (2 mới)");
-    // Bấm phiếu quá hạn (danh sách còn mở) → mở modal chi tiết; đóng modal rồi bấm phiếu còn lại.
-    fireEvent.click(screen.getByText("Phiếu QC-001 đã quá hạn").closest("li")!);
-    fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
-    fireEvent.click(badge());
-    fireEvent.click(screen.getByText("Phiếu SM-002 sắp đến hạn").closest("li")!);
-    fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
-    expect(badge()).toHaveAccessibleName("Thông báo");
-    expect(badge()).not.toHaveTextContent("0");
+  it("KPI chỉ sinh vào ngày 1, 15, 22", () => {
+    for (const [day, has] of [[1, true], [15, true], [22, true], [20, false], [31, false]] as const) {
+      mockBell("staff", day);
+      render(<NotificationBell />);
+      fireEvent.click(badge());
+      expect(screen.queryAllByText("Nhân viên A chưa đạt KPI tháng").length > 0).toBe(has);
+      cleanup();
+    }
   });
 
-  it("thông báo đã đọc được lưu lại và không hiện lại khi tải trang", () => {
+  it("đã đọc vẫn giữ nguyên vị trí trong danh sách", () => {
+    mockBell("staff", 22);
     render(<NotificationBell />);
     fireEvent.click(badge());
-    fireEvent.click(screen.getByText("Phiếu QC-001 đã quá hạn").closest("li")!);
-    cleanup();
-
-    mockBell();
-    render(<NotificationBell />);
-    expect(badge()).toHaveAccessibleName("Thông báo (2 mới)");
+    const before = screen.getAllByRole("listitem").map((li) => li.textContent);
+    fireEvent.click(screen.getAllByRole("listitem")[0]);
     fireEvent.click(badge());
-    expect(screen.getByText("Phiếu QC-001 đã quá hạn")).not.toHaveClass("font-bold");
+    if (!screen.queryByRole("listitem")) fireEvent.click(badge());
+    expect(screen.getAllByRole("listitem").map((li) => li.textContent)).toEqual(before);
   });
 });

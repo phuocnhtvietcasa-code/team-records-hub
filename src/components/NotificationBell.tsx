@@ -5,17 +5,11 @@ import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { useFilteredRecords } from "@/lib/use-filtered";
-import { useKpiTargets, type SalesRecord } from "@/lib/data";
-import { debtWarning, formatVND, kpiStatus, netRevenue, outstanding, periodKpi, type Warning } from "@/lib/finance";
+import { useKpiTargets, useMe, useRecords, type SalesRecord } from "@/lib/data";
+import { generateNotifications, notificationEmployees, type NotificationItem } from "@/lib/notifications";
 import { cn } from "@/lib/utils";
 
-interface AlertItem {
-  key: string;
-  kind: "kpi" | "soon" | "overdue";
-  title: string;
-  detail: string;
-  record?: SalesRecord;
-}
+type AlertItem = NotificationItem;
 
 const KIND_ICON = { kpi: Target, soon: Clock, overdue: AlertTriangle } as const;
 const KIND_STYLE: Record<AlertItem["kind"], string> = {
@@ -41,7 +35,10 @@ function loadKeys(key: string): string[] {
 export function NotificationBell() {
   // Chỉ lấy các phiếu thuộc quyền quản lý của tài khoản đang đăng nhập
   // (Admin: tất cả; Quản lý: team mình; Nhân viên: phiếu của mình).
-  const { listFiltered, listScope, employees, today, loading } = useFilteredRecords();
+  const { employees, today, loading: loadingBase } = useFilteredRecords();
+  const { role, me } = useMe();
+  const { data: records = [], isLoading: loadingRecords } = useRecords();
+  const loading = loadingBase || loadingRecords;
   const { data: targets = [] } = useKpiTargets();
   const [open, setOpen] = useState(false);
   const [detail, setDetail] = useState<SalesRecord | null>(null);
@@ -57,46 +54,14 @@ export function NotificationBell() {
 
   const alerts = useMemo<AlertItem[]>(() => {
     if (loading) return [];
-    const items: AlertItem[] = [];
-    // KPI chưa đạt: nhân viên trong phạm vi quản lý có mức hoàn thành dưới 70%.
-    for (const e of listScope) {
-      const rs = listFiltered.filter((r) => r.employee_id === e.id);
-      const sales = rs.reduce((a, r) => a + netRevenue(r), 0);
-      const target = periodKpi(targets, e.id, "month", today, e.monthly_target);
-      if (target > 0 && kpiStatus((sales / target) * 100) === "missed") {
-        items.push({
-          key: `kpi-${e.id}-${today.getFullYear()}-${today.getMonth()}`,
-          kind: "kpi",
-          title: `${e.full_name} chưa đạt KPI tháng`,
-          detail: `Đạt ${((sales / target) * 100).toFixed(0)}% · ${formatVND(sales)} / ${formatVND(target)}`,
-        });
-      }
-    }
-    // Công nợ sắp đến hạn / quá hạn.
-    const debtAlerts = listFiltered
-      .filter((r) => outstanding(r) > 0 && debtWarning(r, today) !== "safe")
-      .sort((a, b) => a.due_date.localeCompare(b.due_date));
-    for (const r of debtAlerts) {
-      const w = debtWarning(r, today) as Exclude<Warning, "safe">;
-      items.push({
-        key: `debt-${r.id}-${w}`,
-        kind: w,
-        title: `Phiếu ${r.voucher_no} ${w === "overdue" ? "đã quá hạn" : "sắp đến hạn"}`,
-        detail: `${r.customer || "Chưa có khách hàng"} · Còn nợ ${formatVND(outstanding(r))}`,
-        record: r,
-      });
-    }
-    return items;
-  }, [listFiltered, listScope, targets, today, loading]);
+    return generateNotifications(records, notificationEmployees(employees, role, me?.employee), targets, today);
+  }, [records, employees, role, me?.employee, targets, today, loading]);
 
   // Số thông báo CHƯA ĐỌC (chưa từng bấm xem) — hiển thị trên badge của chuông.
   const newCount = alerts.filter((a) => !seen.includes(a.key)).length;
 
-  // Sắp xếp: thông báo chưa đọc lên đầu, đã đọc xuống cuối (giữ thứ tự cũ trong từng nhóm).
-  const ordered = useMemo(
-    () => [...alerts].sort((a, b) => Number(seen.includes(a.key)) - Number(seen.includes(b.key))),
-    [alerts, seen],
-  );
+  // Sắp xếp cố định theo thời gian tạo (mới nhất lên đầu), không phụ thuộc trạng thái đã đọc.
+  const ordered = alerts;
 
   // Bấm vào một thông báo → đánh dấu ĐÃ ĐỌC (badge tự giảm, chữ hết đậm).
   function markRead(key: string) {
