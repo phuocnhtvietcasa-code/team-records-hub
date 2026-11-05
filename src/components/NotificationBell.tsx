@@ -1,27 +1,34 @@
 import { useEffect, useMemo, useState } from "react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { AlertTriangle, Bell, Clock, Target } from "lucide-react";
 import { RecordForm } from "@/components/RecordForm";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
-import { useFilteredRecords } from "@/lib/use-filtered";
-import { useKpiTargets, useMe, useRecords, type SalesRecord } from "@/lib/data";
-import { generateNotifications, notificationEmployees, type NotificationItem } from "@/lib/notifications";
+import { supabase } from "@/integrations/supabase/client";
+import { useEmployees, useMe, useRecords, type SalesRecord } from "@/lib/data";
 import { cn } from "@/lib/utils";
 
-type AlertItem = NotificationItem;
+type Kind = "kpi" | "soon" | "overdue";
+interface AlertItem {
+  key: string;
+  kind: Kind;
+  title: string;
+  detail: string;
+  createdAt: string;
+  recordId: string | null;
+  read: boolean;
+}
 
 const KIND_ICON = { kpi: Target, soon: Clock, overdue: AlertTriangle } as const;
-const KIND_STYLE: Record<AlertItem["kind"], string> = {
+const KIND_STYLE: Record<Kind, string> = {
   kpi: "bg-warning/15 text-warning-foreground",
   soon: "bg-revenue-gold/15 text-warning-foreground",
   overdue: "bg-destructive/10 text-destructive",
 };
-const KIND_LABEL: Record<AlertItem["kind"], string> = { kpi: "KPI chưa đạt", soon: "Sắp đến hạn", overdue: "Quá hạn" };
+const KIND_LABEL: Record<Kind, string> = { kpi: "KPI chưa đạt", soon: "Sắp đến hạn", overdue: "Quá hạn" };
 
-// "vietcasa-notif-seen": các thông báo người dùng đã bấm xem (đánh dấu ĐÃ ĐỌC).
-const SEEN_KEY = "vietcasa-notif-seen";
-// "vietcasa-notif-pushed": các thông báo đã bắn thông báo hệ thống (chống lặp).
+// Chỉ dùng để chống bắn lặp thông báo hệ thống (không phải trạng thái đã đọc).
 const PUSHED_KEY = "vietcasa-notif-pushed";
 
 function loadKeys(key: string): string[] {
@@ -32,60 +39,89 @@ function loadKeys(key: string): string[] {
   }
 }
 
+export const notificationsQueryKey = ["notifications"] as const;
+
+/** Đọc thông báo do tác vụ nền tạo ra; quyền xem do máy chủ lọc theo tài khoản. */
+async function fetchNotifications(userId: string): Promise<AlertItem[]> {
+  const [{ data: rows, error }, { data: reads, error: e2 }] = await Promise.all([
+    supabase.from("notifications").select("*").order("created_at", { ascending: false }).limit(300),
+    supabase.from("notification_reads").select("notification_id, read_at").eq("user_id", userId),
+  ]);
+  if (error) throw error;
+  if (e2) throw e2;
+  const readAt = new Map((reads ?? []).map((r) => [r.notification_id, r.read_at]));
+  return (rows ?? []).map((n) => {
+    const r = readAt.get(n.id);
+    return {
+      key: n.id,
+      kind: n.kind as Kind,
+      title: n.title,
+      detail: n.detail,
+      createdAt: n.created_at,
+      recordId: n.record_id,
+      // Thông báo được ghi đè hằng ngày → chưa đọc lại nếu mới hơn lần đọc trước.
+      read: !!r && r >= n.created_at,
+    };
+  });
+}
+
 export function NotificationBell() {
-  // Chỉ lấy các phiếu thuộc quyền quản lý của tài khoản đang đăng nhập
-  // (Admin: tất cả; Quản lý: team mình; Nhân viên: phiếu của mình).
-  const { employees, today, loading: loadingBase } = useFilteredRecords();
-  const { role, me } = useMe();
-  const { data: records = [], isLoading: loadingRecords } = useRecords();
-  const loading = loadingBase || loadingRecords;
-  const { data: targets = [] } = useKpiTargets();
+  const { me } = useMe();
+  const userId = me?.id ?? "";
+  const qc = useQueryClient();
+  const { data: employees = [] } = useEmployees();
+  const { data: records = [] } = useRecords();
+  const { data: alerts = [], isLoading: loading } = useQuery({
+    queryKey: [...notificationsQueryKey, userId],
+    queryFn: () => fetchNotifications(userId),
+    enabled: !!userId,
+    refetchInterval: 5 * 60 * 1000,
+  });
   const [open, setOpen] = useState(false);
   const [detail, setDetail] = useState<SalesRecord | null>(null);
   const [permission, setPermission] = useState<NotificationPermission | "unsupported">("default");
-  const [seen, setSeen] = useState<string[]>([]);
   const [pushed, setPushed] = useState<string[]>([]);
 
   useEffect(() => {
     setPermission(typeof Notification === "undefined" ? "unsupported" : Notification.permission);
-    setSeen(loadKeys(SEEN_KEY));
     setPushed(loadKeys(PUSHED_KEY));
   }, []);
 
-  const alerts = useMemo<AlertItem[]>(() => {
-    if (loading) return [];
-    return generateNotifications(records, notificationEmployees(employees, role, me?.employee), targets, today);
-  }, [records, employees, role, me?.employee, targets, today, loading]);
+  const recordMap = useMemo(() => new Map(records.map((r) => [r.id, r])), [records]);
 
-  // Số thông báo CHƯA ĐỌC (chưa từng bấm xem) — hiển thị trên badge của chuông.
-  const newCount = alerts.filter((a) => !seen.includes(a.key)).length;
-
-  // Sắp xếp cố định theo thời gian tạo (mới nhất lên đầu), không phụ thuộc trạng thái đã đọc.
+  // Số thông báo CHƯA ĐỌC — hiển thị trên badge của chuông.
+  const newCount = alerts.filter((a) => !a.read).length;
+  // Sắp xếp theo thời gian tạo (mới nhất lên đầu) — đã sắp sẵn từ máy chủ.
   const ordered = alerts;
 
-  // Bấm vào một thông báo → đánh dấu ĐÃ ĐỌC (badge tự giảm, chữ hết đậm).
-  function markRead(key: string) {
-    if (seen.includes(key)) return;
-    const next = [...seen, key].slice(-500);
-    setSeen(next);
-    localStorage.setItem(SEEN_KEY, JSON.stringify(next));
-  }
+  const markRead = useMutation({
+    mutationFn: async (id: string) => {
+      const { error } = await supabase
+        .from("notification_reads")
+        .upsert({ notification_id: id, user_id: userId, read_at: new Date().toISOString() });
+      if (error) throw error;
+    },
+    onMutate: (id) => {
+      qc.setQueryData<AlertItem[]>([...notificationsQueryKey, userId], (old) =>
+        old?.map((a) => (a.key === id ? { ...a, read: true } : a)),
+      );
+    },
+    onSettled: () => qc.invalidateQueries({ queryKey: notificationsQueryKey }),
+  });
 
-  // Bắn thông báo hệ thống cho cảnh báo mới (đã được cấp quyền).
-  // Dùng danh sách "đã bắn" riêng để không tự đánh dấu thông báo là đã đọc.
+  // Bắn thông báo hệ thống cho thông báo chưa đọc mới (đã được cấp quyền).
   useEffect(() => {
     if (permission !== "granted" || loading || alerts.length === 0) return;
-    const fresh = alerts.filter((a) => !pushed.includes(a.key));
+    const fresh = alerts.filter((a) => !a.read && !pushed.includes(a.key + a.createdAt));
     if (fresh.length === 0) return;
-    const shown = fresh.slice(0, 3);
-    for (const a of shown) {
+    for (const a of fresh.slice(0, 3)) {
       try {
         new Notification(`Vietcasa — ${KIND_LABEL[a.kind]}`, { body: `${a.title}\n${a.detail}`, tag: a.key });
       } catch {
         /* một số trình duyệt chặn tạo Notification ngoài sự kiện người dùng */
       }
     }
-    const next = [...pushed, ...fresh.map((a) => a.key)].slice(-500);
+    const next = [...pushed, ...fresh.map((a) => a.key + a.createdAt)].slice(-500);
     setPushed(next);
     localStorage.setItem(PUSHED_KEY, JSON.stringify(next));
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -129,16 +165,17 @@ export function NotificationBell() {
         </div>
         <ul className="max-h-96 divide-y overflow-y-auto">
           {ordered.map((a) => {
-            const Icon = KIND_ICON[a.kind];
-            const isNew = !seen.includes(a.key);
+            const Icon = KIND_ICON[a.kind] ?? Bell;
+            const isNew = !a.read;
+            const rec = a.recordId ? recordMap.get(a.recordId) : undefined;
             return (
               <li
                 key={a.key}
-                className={cn("flex items-start gap-3 px-4 py-3", isNew && "bg-muted/50", a.record && "cursor-pointer hover:bg-muted/70")}
+                className={cn("flex items-start gap-3 px-4 py-3", isNew && "bg-muted/50", rec && "cursor-pointer hover:bg-muted/70")}
                 onClick={() => {
-                  markRead(a.key);
-                  if (!a.record) return;
-                  setDetail(a.record);
+                  if (isNew) markRead.mutate(a.key);
+                  if (!rec) return;
+                  setDetail(rec);
                   setOpen(false);
                 }}
               >

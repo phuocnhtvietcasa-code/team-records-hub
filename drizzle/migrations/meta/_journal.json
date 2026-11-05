@@ -57,6 +57,13 @@
       "when": 1793846275465,
       "tag": "0007_cron_notifications",
       "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "7",
+      "when": 1793847252552,
+      "tag": "0008_notification_reads",
+      "breakpoints": true
     }
   ]
 }
