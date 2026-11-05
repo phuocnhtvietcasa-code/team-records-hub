@@ -91,6 +91,54 @@ export type Database = {
           },
         ]
       }
+      notifications: {
+        Row: {
+          created_at: string
+          detail: string
+          employee_id: string | null
+          id: string
+          kind: string
+          notif_date: string
+          record_id: string | null
+          title: string
+        }
+        Insert: {
+          created_at?: string
+          detail?: string
+          employee_id?: string | null
+          id?: string
+          kind: string
+          notif_date?: string
+          record_id?: string | null
+          title: string
+        }
+        Update: {
+          created_at?: string
+          detail?: string
+          employee_id?: string | null
+          id?: string
+          kind?: string
+          notif_date?: string
+          record_id?: string | null
+          title?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "notifications_employee_id_fkey"
+            columns: ["employee_id"]
+            isOneToOne: false
+            referencedRelation: "employees"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "notifications_record_id_fkey"
+            columns: ["record_id"]
+            isOneToOne: false
+            referencedRelation: "sales_records"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       sales_records: {
         Row: {
           accessories: number
@@ -215,6 +263,7 @@ export type Database = {
       }
       can_read_employee: { Args: { _employee_id: string }; Returns: boolean }
       current_employee_id: { Args: never; Returns: string }
+      generate_daily_notifications: { Args: never; Returns: undefined }
       has_role: {
         Args: {
           _role: Database["public"]["Enums"]["app_role"]

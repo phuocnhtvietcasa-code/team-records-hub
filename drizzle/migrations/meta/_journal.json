@@ -50,6 +50,13 @@
       "when": 1793680825882,
       "tag": "0006_admin_reset_password",
       "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "7",
+      "when": 1793846275465,
+      "tag": "0007_cron_notifications",
+      "breakpoints": true
     }
   ]
 }
