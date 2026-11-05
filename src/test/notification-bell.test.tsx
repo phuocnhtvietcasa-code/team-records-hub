@@ -108,7 +108,7 @@ describe("Thông báo: phạm vi, sắp xếp và lịch sinh", () => {
     render(<NotificationBell />);
     fireEvent.click(badge());
     const before = screen.getAllByRole("listitem").map((li) => li.textContent);
-    fireEvent.click(screen.getAllByRole("listitem")[0]);
+    fireEvent.click(screen.getAllByRole("listitem")[0]!);
     fireEvent.click(badge());
     if (!screen.queryByRole("listitem")) fireEvent.click(badge());
     expect(screen.getAllByRole("listitem").map((li) => li.textContent)).toEqual(before);
