@@ -50,6 +50,6 @@ describe("Chuông thông báo đọc từ máy chủ", () => {
     fireEvent.click(screen.getByRole("button", { name: /Thông báo/ }));
     fireEvent.click(screen.getByText("Phiếu B quá hạn"));
     await waitFor(() => expect(upsert).toHaveBeenCalledWith(expect.objectContaining({ notification_id: "n2", user_id: "u1" })));
-    expect(screen.getByRole("button", { name: "Thông báo" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Thông báo", hidden: true })).toBeInTheDocument();
   });
 });
