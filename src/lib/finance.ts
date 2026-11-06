@@ -33,31 +33,36 @@ export interface RecordAmounts {
   debt_status: string;
 }
 
-/** Net before allocation; debt continues to use gross. */
-export function netBeforeAllocation(r: RecordAmounts): number {
-  return r.gross - r.discount - r.accessories - r.vat - r.kts_commission - r.project_cost;
-}
-/** Employee share: all individual net, half company net. */
-export function netRevenue(r: RecordAmounts): number {
-  return netBeforeAllocation(r) * (r.nature === "cong_ty" ? 0.5 : 1);
-}
-/** Form-only employee net: same components as netRevenue but WITHOUT subtracting VAT. */
-export function formEmployeeNet(r: RecordAmounts): number {
-  return (r.gross - r.discount - r.accessories - r.kts_commission - r.project_cost) * (r.nature === "cong_ty" ? 0.5 : 1);
-}
-/** Company share: the other half of company-nature net only. */
-export function companyRevenue(r: RecordAmounts): number {
-  return r.nature === "cong_ty" ? netBeforeAllocation(r) / 2 : 0;
-}
-/** Form-only company net: same components as companyRevenue but WITHOUT subtracting VAT. */
-export function formCompanyNet(r: RecordAmounts): number {
-  return r.nature === "cong_ty" ? (r.gross - r.discount - r.accessories - r.kts_commission - r.project_cost) / 2 : 0;
+type RevenueInput = Partial<Record<"gross" | "discount" | "accessories" | "vat" | "kts_commission" | "project_cost", number | string | null>> & { nature?: string | null };
+
+/** Shared form/table/dashboard formula: normalize money, but do not deduct VAT. */
+export function calculateNetRevenue(r: RevenueInput) {
+  const number = (value: number | string | null | undefined) => {
+    const amount = Number(value || 0);
+    return Number.isFinite(amount) ? amount : 0;
+  };
+  const amounts = {
+    gross: number(r.gross), discount: number(r.discount), accessories: number(r.accessories),
+    vat: number(r.vat), kts_commission: number(r.kts_commission), project_cost: number(r.project_cost),
+  };
+  const net = amounts.gross - amounts.discount - amounts.accessories - amounts.kts_commission - amounts.project_cost;
+  return { net, employee: net * (r.nature === "cong_ty" ? 0.5 : 1), company: r.nature === "cong_ty" ? net / 2 : 0 };
 }
 
-/** Dashboard company total: full net before allocation of every record, individual and company alike. */
-export function companyNet(r: RecordAmounts): number {
-  return netBeforeAllocation(r);
+export function netBeforeAllocation(r: RevenueInput): number {
+  return calculateNetRevenue(r).net;
 }
+export function netRevenue(r: RevenueInput): number {
+  return calculateNetRevenue(r).employee;
+}
+export function companyRevenue(r: RevenueInput): number {
+  return calculateNetRevenue(r).company;
+}
+// Compatibility exports delegate to the same formula, not form-only copies.
+export const formEmployeeNet = netRevenue;
+export const formCompanyNet = companyRevenue;
+/** Full net before allocating the employee/company shares. */
+export const companyNet = netBeforeAllocation;
 
 export type KpiStatus = "missed" | "near" | "achieved";
 export const KPI_STATUS_LABELS: Record<KpiStatus, string> = { missed: "Chưa đạt", near: "Sắp đạt", achieved: "Đã đạt" };

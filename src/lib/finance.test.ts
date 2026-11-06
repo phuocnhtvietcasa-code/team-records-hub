@@ -60,7 +60,7 @@ describe("team, selection and cost rules", () => {
 
 describe("finance rules", () => {
   it("net revenue for individual keeps full amount", () => {
-    expect(netRevenue(base)).toBe(78_000_000);
+    expect(netRevenue(base)).toBe(86_000_000);
   });
   it("form employee net skips VAT while every other component stays", () => {
     expect(formEmployeeNet(base)).toBe(86_000_000);
@@ -68,14 +68,14 @@ describe("finance rules", () => {
     expect(formEmployeeNet({ ...base, vat: 0 })).toBe(netRevenue({ ...base, vat: 0 }));
   });
   it("form company net skips VAT while every other component stays", () => {
-    // (100 - 5 - 3 - 2 - 4) / 2 = 43tr; dashboard companyRevenue still subtracts VAT: 39tr
+    // (100 - 5 - 3 - 2 - 4) / 2 = 43tr everywhere, without VAT deduction.
     expect(formCompanyNet({ ...base, nature: "cong_ty" })).toBe(43_000_000);
-    expect(companyRevenue({ ...base, nature: "cong_ty" })).toBe(39_000_000);
+    expect(companyRevenue({ ...base, nature: "cong_ty" })).toBe(43_000_000);
     expect(formCompanyNet(base)).toBe(0);
     expect(formCompanyNet({ ...base, nature: "cong_ty", vat: 0 })).toBe(companyRevenue({ ...base, nature: "cong_ty", vat: 0 }));
   });
   it("net revenue for company is halved", () => {
-    expect(netRevenue({ ...base, nature: "cong_ty" })).toBe(39_000_000);
+    expect(netRevenue({ ...base, nature: "cong_ty" })).toBe(43_000_000);
   });
   it("debt = gross - discount + vat", () => {
     expect(debtAmount(base)).toBe(103_000_000);
@@ -197,17 +197,17 @@ describe("online sales and KPI rules", () => {
   });
   it("splits company net exactly equally without using gross", () => {
     const r = { ...base, nature: "cong_ty" };
-    expect(companyRevenue(r)).toBe(39_000_000);
-    expect(netRevenue(r)).toBe(39_000_000);
+    expect(companyRevenue(r)).toBe(43_000_000);
+    expect(netRevenue(r)).toBe(43_000_000);
     expect(companyRevenue(r) + netRevenue(r)).toBe(netBeforeAllocation(r));
   });
   it("individual net belongs only to employee", () => {
-    expect(netRevenue(base)).toBe(78_000_000);
+    expect(netRevenue(base)).toBe(86_000_000);
     expect(companyRevenue(base)).toBe(0);
   });
   it("dashboard company total = full net of every record, individual and company alike", () => {
-    expect(companyNet(base)).toBe(78_000_000);
-    expect(companyNet({ ...base, nature: "cong_ty" })).toBe(78_000_000);
+    expect(companyNet(base)).toBe(86_000_000);
+    expect(companyNet({ ...base, nature: "cong_ty" })).toBe(86_000_000);
     expect(companyNet(base)).toBe(netBeforeAllocation(base));
   });
   it("KPI status: under 70% Chưa đạt, 70-99% Sắp đạt, 100%+ Đã đạt", () => {
