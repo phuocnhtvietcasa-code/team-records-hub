@@ -5,7 +5,10 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { NotificationBell } from "@/components/NotificationBell";
 import { useEmployees, useMe, useRecords } from "@/lib/data";
 
-const upsert = vi.fn(async (_row: unknown) => ({ error: null }));
+const upsert = vi.fn(async (row: { notification_id: string; read_at: string }) => {
+  reads.push({ notification_id: row.notification_id, read_at: "2099-01-01T00:00:00Z" });
+  return { error: null };
+});
 const rows = [
   { id: "n2", kind: "overdue", title: "Phiếu B quá hạn", detail: "", created_at: "2026-11-05T00:00:00Z", record_id: null },
   { id: "n1", kind: "soon", title: "Phiếu A sắp đến hạn", detail: "", created_at: "2026-11-04T00:00:00Z", record_id: null },
