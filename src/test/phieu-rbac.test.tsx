@@ -121,8 +121,11 @@ describe("Phiếu doanh số: mọi vai trò xem được phiếu, chỉ Admin s
     const voucherOrder = () => screen.getAllByRole("button", { name: /^Xem phiếu / }).map((button) => button.textContent);
 
     expect(voucherOrder()).toEqual(["P002", "P010"]);
+    fireEvent.click(screen.getByRole("button", { name: "Số phiếu" }));
+    expect(voucherOrder()).toEqual(["P010", "P002"]);
+    fireEvent.click(screen.getByRole("button", { name: "Số phiếu" }));
+    expect(voucherOrder()).toEqual(["P002", "P010"]);
     const cases = [
-      { header: "Số phiếu", ascending: ["P002", "P010"], descending: ["P010", "P002"] },
       { header: "Ngày", ascending: ["P002", "P010"], descending: ["P010", "P002"] },
       { header: "Nhân viên", ascending: ["P002", "P010"], descending: ["P010", "P002"] },
       { header: "Khách hàng", ascending: ["P010", "P002"], descending: ["P002", "P010"] },
