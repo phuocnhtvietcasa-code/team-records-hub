@@ -44,8 +44,7 @@ function SalesDashboard() {
   const costs = useMemo(() => costBreakdown(filtered), [filtered]);
 
   const s = useMemo(() => {
-    // Sửa: Tính tổng DT thuần nhân viên + DT thuần công ty trên phiếu cho companyView
-    const credit = companyView ? (r: any) => netRevenue(r) + companyRevenue(r) : netRevenue;
+    const credit = companyView ? companyRevenue : netRevenue;
     const sales = filtered.reduce((a, r) => a + credit(r), 0);
     const target = companyView ? periodKpi(targets, null, period, today, 0, sub) : scope.reduce((a, e) => a + periodKpi(targets, e.id, period, today, e.monthly_target, sub), 0);
     const perEmp = scope
@@ -64,8 +63,7 @@ function SalesDashboard() {
     const records = allRecords.filter((r) => Number(r.record_date.slice(0, 4)) === year && (companyView || ids.has(r.employee_id)));
     const months = Array.from({ length: 12 }, (_, i) => {
       const month = i + 1;
-      // Sửa: Cộng gộp DT thuần NV + DT thuần CT khi xem chế độ Tổng công ty
-      const sales = records.filter((r) => Number(r.record_date.slice(5, 7)) === month).reduce((a, r) => a + (companyView ? (netRevenue(r) + companyRevenue(r)) : netRevenue(r)), 0);
+      const sales = records.filter((r) => Number(r.record_date.slice(5, 7)) === month).reduce((a, r) => a + (companyView ? companyRevenue(r) : netRevenue(r)), 0);
       const target = companyView ? monthlyKpi(targets, null, year, month) : scope.reduce((a, e) => a + monthlyKpi(targets, e.id, year, month, e.monthly_target), 0);
       return { label: `T${month}`, sales, target };
     });
@@ -83,8 +81,7 @@ function SalesDashboard() {
   const compare = useMemo(() => {
     const ids = new Set(scope.map((e) => e.id));
     const rows = allRecords.filter((r) => ids.has(r.employee_id));
-    // Sửa: Sử dụng credit đã tính gộp để so sánh kỳ
-    return comparePeriods(rows, period, today, sub, companyView ? (r: any) => netRevenue(r) + companyRevenue(r) : netRevenue);
+    return comparePeriods(rows, period, today, sub, companyView ? companyRevenue : netRevenue);
   }, [allRecords, scope, period, today, sub, companyView]);
 
   const display = useMemo(() => {
@@ -132,8 +129,7 @@ function SalesDashboard() {
             // Khoảng ngày tùy chỉnh: lọc phiếu trong phạm vi nhân viên theo ngày phiếu, KPI chia theo ngày.
             const ids = new Set(scope.map((e) => e.id));
             const rows = allRecords.filter((r) => (companyView || ids.has(r.employee_id)) && inDateRange(r.record_date, range));
-            // Sửa: Hàm tính toán gộp cho Export khi lọc ngày tuỳ chỉnh
-            const credit = companyView ? (r: any) => netRevenue(r) + companyRevenue(r) : netRevenue;
+            const credit = companyView ? companyRevenue : netRevenue;
             const net = rows.reduce((a, r) => a + credit(r), 0);
             const target = companyView ? rangeKpi(targets, null, range) : scope.reduce((a, e) => a + rangeKpi(targets, e.id, range, e.monthly_target), 0);
             const rpct = target > 0 ? (net / target) * 100 : 0;
@@ -244,4 +240,3 @@ function RankingList({ rows, total, colors }: { rows: { name: string; value: num
   if (!rows.length) return <p className="py-6 text-center text-xs text-muted-foreground">Chưa có dữ liệu trong kỳ.</p>;
   return <ul className="max-h-80 space-y-5 overflow-y-auto pr-1">{rows.map((r, i) => { const pct = total > 0 ? r.value / total * 100 : 0; return <li key={r.name} className="grid grid-cols-[1fr_auto] items-center gap-x-4 gap-y-2"><span className="min-w-0 break-words text-xs">{r.name}</span><span className="text-right text-xs font-semibold tabular-nums">{shortMoney(r.value)} <span className="ml-2 text-[10px] font-normal text-muted-foreground">{pct.toFixed(1)}%</span></span><div className="col-span-2"><RevenueProgress pct={pct} color={colors[i % colors.length] ?? REVENUE_COLORS[0]} label={r.name} /></div></li>; })}</ul>;
 }
-```[cite: 32]
