@@ -65,11 +65,24 @@ var db=load();
 var view="doanh-so",period="month",sel=null,search="",modal=null;
 
 /* ===== Finance (mirrors src/lib/finance.ts) ===== */
-function netBefore(r){return r.gross-r.discount-r.accessories-r.vat-r.kts_commission-r.project_cost}
-function netRevenue(r){return netBefore(r)*(r.nature==="cong_ty"?0.5:1)}
-function formEmployeeNet(r){return (r.gross-r.discount-r.accessories-r.kts_commission-r.project_cost)*(r.nature==="cong_ty"?0.5:1)}
-function companyRevenue(r){return r.nature==="cong_ty"?netBefore(r)/2:0}
-function formCompanyNet(r){return r.nature==="cong_ty"?(r.gross-r.discount-r.accessories-r.kts_commission-r.project_cost)/2:0}
+var calculateNetRevenue=function calculateNetRevenue(r) {
+  const number = (value) => {
+    const amount = Number(value || 0);
+    return Number.isFinite(amount) ? amount : 0;
+  }, amounts = {
+    gross: number(r.gross),
+    discount: number(r.discount),
+    accessories: number(r.accessories),
+    vat: number(r.vat),
+    kts_commission: number(r.kts_commission),
+    project_cost: number(r.project_cost)
+  }, net = amounts.gross - amounts.discount - amounts.accessories - amounts.kts_commission - amounts.project_cost;
+  return { net, employee: net * (r.nature === "cong_ty" ? 0.5 : 1), company: r.nature === "cong_ty" ? net / 2 : 0 };
+};
+function netBefore(r){return calculateNetRevenue(r).net}
+function netRevenue(r){return calculateNetRevenue(r).employee}
+function companyRevenue(r){return calculateNetRevenue(r).company}
+var formEmployeeNet=netRevenue,formCompanyNet=companyRevenue;
 function isFullyPaid(r){return r.debt_status==="thanh_toan_du"||r.debt_status==="thua_tien"}
 function outstanding(r){return isFullyPaid(r)?0:Math.max(r.gross-r.deposit,0)}
 function collected(r){return r.gross-outstanding(r)}
