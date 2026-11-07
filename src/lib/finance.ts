@@ -305,6 +305,20 @@ export function inPeriod(dateStr: string, p: Period, today: Date, sub?: number |
   return d >= range.start && d <= end;
 }
 
+/**
+ * Dùng cho bảng danh sách phiếu: lấy trọn khoảng ngày của kỳ, không cắt tại hôm nay và không loại Chủ nhật,
+ * để phiếu có ngày ghi nhận sau hôm nay (ví dụ nhập trước) vẫn hiển thị. Không dùng cho dashboard/KPI.
+ */
+export function inPeriodList(dateStr: string, p: Period, today: Date, sub?: number | null): boolean {
+  let range = periodRange(p, today, sub);
+  if (!range) return true;
+  const t = startOfDay(today);
+  if (sub == null && p === "year") range = { start: range.start, end: new Date(t.getFullYear(), 11, 31) };
+  if (sub == null && p === "week") range = { start: range.start, end: new Date(range.start.getTime() + 6 * DAY) }; // Thứ 2 → Chủ nhật
+  const d = parseDate(dateStr);
+  return d >= range.start && d <= range.end;
+}
+
 /** Hệ số tháng để quy đổi mục tiêu tháng sang kỳ đang lọc; `sub` = năm được chọn tường minh (đủ 12 tháng). */
 export function targetMonths(p: Period, today: Date, sub?: number | null): number {
   switch (p) {
