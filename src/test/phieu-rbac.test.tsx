@@ -46,7 +46,7 @@ const record: SalesRecord = {
   debt_status: "thanh_toan_1_phan",
 };
 
-function mockSession(role: "admin" | "manager" | "staff") {
+function mockSession(role: "admin" | "manager" | "staff", records: SalesRecord[] = [record], employeeList: Employee[] = [employee]) {
   vi.mocked(useMe).mockReturnValue({
     me: { id: "u1", email: "u@x", role, employee },
     role,
@@ -55,14 +55,14 @@ function mockSession(role: "admin" | "manager" | "staff") {
     canWrite: role === "admin",
   });
   vi.mocked(useFilteredRecords).mockReturnValue({
-    filtered: [record],
-    scope: [employee],
-    availableEmployees: [employee],
-    listEmployees: [employee],
-    listScope: [employee],
-    listFiltered: [record],
-    employees: [employee],
-    empMap: new Map([["e1", employee]]),
+    filtered: records,
+    scope: employeeList,
+    availableEmployees: employeeList,
+    listEmployees: employeeList,
+    listScope: employeeList,
+    listFiltered: records,
+    employees: employeeList,
+    empMap: new Map(employeeList.map((item) => [item.id, item])),
     today: new Date("2026-10-31T00:00:00Z"),
     loading: false,
   });
@@ -110,6 +110,33 @@ describe("Phiếu doanh số: mọi vai trò xem được phiếu, chỉ Admin s
     expect(within(dialog).getByLabelText("Số tiền thanh toán")).toBeEnabled();
     expect(within(dialog).getByRole("button", { name: "Lưu thay đổi" })).toBeEnabled();
     expect(within(dialog).getByRole("button", { name: "Xóa" })).toBeEnabled();
+  });
+
+  it("sorts vouchers ascending by default and toggles every sortable column", () => {
+    const employeeB = { ...employee, id: "e2", full_name: "Nhân viên B" };
+    const p002 = { ...record, id: "r2", voucher_no: "P002", customer: "Khách B", gross: 200, record_date: "2026-10-29" };
+    const p010 = { ...record, id: "r10", voucher_no: "P010", employee_id: "e2", customer: "Khách A", gross: 100, record_date: "2026-10-30" };
+    mockSession("manager", [p010, p002], [employee, employeeB]);
+    renderPage();
+    const voucherOrder = () => screen.getAllByRole("button", { name: /^Xem phiếu / }).map((button) => button.textContent);
+
+    expect(voucherOrder()).toEqual(["P002", "P010"]);
+    fireEvent.click(screen.getByRole("button", { name: "Số phiếu" }));
+    expect(voucherOrder()).toEqual(["P010", "P002"]);
+    fireEvent.click(screen.getByRole("button", { name: "Số phiếu" }));
+    expect(voucherOrder()).toEqual(["P002", "P010"]);
+    const cases = [
+      { header: "Ngày", ascending: ["P002", "P010"], descending: ["P010", "P002"] },
+      { header: "Nhân viên", ascending: ["P002", "P010"], descending: ["P010", "P002"] },
+      { header: "Khách hàng", ascending: ["P010", "P002"], descending: ["P002", "P010"] },
+      { header: "Doanh số", ascending: ["P010", "P002"], descending: ["P002", "P010"] },
+    ];
+    for (const testCase of cases) {
+      fireEvent.click(screen.getByRole("button", { name: testCase.header }));
+      expect(voucherOrder()).toEqual(testCase.ascending);
+      fireEvent.click(screen.getByRole("button", { name: testCase.header }));
+      expect(voucherOrder()).toEqual(testCase.descending);
+    }
   });
 
   it("table and detail form agree on both net revenues without subtracting VAT", () => {

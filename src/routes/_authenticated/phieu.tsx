@@ -2,7 +2,7 @@ import { createFileRoute } from "@tanstack/react-router";
 import { useQueryClient } from "@tanstack/react-query";
 import { useMemo, useState } from "react";
 import { toast } from "sonner";
-import { CheckCircle2, Download, FileSpreadsheet, Hourglass, Search, Trash2, TriangleAlert } from "lucide-react";
+import { ArrowDown, ArrowUp, ArrowUpDown, CheckCircle2, Download, FileSpreadsheet, Hourglass, Search, Trash2, TriangleAlert } from "lucide-react";
 import { supabase } from "@/integrations/supabase/client";
 import { FilterBar } from "@/components/FilterBar";
 import { RecordForm, emptyRecord, type FormValues } from "@/components/RecordForm";
@@ -42,6 +42,9 @@ export const Route = createFileRoute("/_authenticated/phieu")({
   component: PhieuPage,
 });
 
+type SortKey = "voucher_no" | "record_date" | "employee" | "customer" | "gross";
+type SortDirection = "asc" | "desc";
+
 export function PhieuPage() {
   const qc = useQueryClient();
   const { canManage, canWrite, isAdmin, me, role } = useMe();
@@ -51,6 +54,7 @@ export function PhieuPage() {
   const [selected, setSelected] = useState<string[]>([]);
   const [deleteIds, setDeleteIds] = useState<string[] | null>(null);
   const [deleting, setDeleting] = useState(false);
+  const [sortConfig, setSortConfig] = useState<{ key: SortKey; direction: SortDirection }>({ key: "voucher_no", direction: "asc" });
   const writable = (r: SalesRecord) => canWriteEmployeeRecord(role, me?.employee?.id, r.employee_id);
 
   const myEmpId = me?.employee?.id ?? "";
@@ -58,11 +62,37 @@ export function PhieuPage() {
 
   const rows = useMemo(() => {
     const s = q.trim().toLowerCase();
-    if (!s) return filtered;
-    return filtered.filter((r) =>
-      [r.voucher_no, r.customer, r.project, empMap.get(r.employee_id)?.full_name ?? ""].some((x) => x.toLowerCase().includes(s)),
+    const matchingRows = s
+      ? filtered.filter((r) =>
+          [r.voucher_no, r.customer, r.project, empMap.get(r.employee_id)?.full_name ?? ""].some((x) => x.toLowerCase().includes(s)),
+        )
+      : [...filtered];
+    return matchingRows.sort((a, b) => {
+      let comparison = 0;
+      if (sortConfig.key === "gross") comparison = Number(a.gross) - Number(b.gross);
+      else if (sortConfig.key === "record_date") comparison = a.record_date.localeCompare(b.record_date);
+      else if (sortConfig.key === "employee") {
+        comparison = (empMap.get(a.employee_id)?.full_name ?? "").localeCompare(empMap.get(b.employee_id)?.full_name ?? "", "vi");
+      } else comparison = a[sortConfig.key].localeCompare(b[sortConfig.key], "vi", { numeric: true, sensitivity: "base" });
+      return sortConfig.direction === "asc" ? comparison : -comparison;
+    });
+  }, [filtered, q, empMap, sortConfig]);
+
+  function toggleSort(key: SortKey) {
+    setSortConfig((current) => ({ key, direction: current.key === key && current.direction === "asc" ? "desc" : "asc" }));
+  }
+
+  function sortableHeader(label: string, key: SortKey, numeric = false) {
+    const active = sortConfig.key === key;
+    return (
+      <th className={`pr-3${numeric ? " text-right" : ""}`} aria-sort={active ? (sortConfig.direction === "asc" ? "ascending" : "descending") : "none"}>
+        <button type="button" className={`inline-flex items-center gap-1${numeric ? " ml-auto" : ""}`} onClick={() => toggleSort(key)}>
+          {label}
+          {!active ? <ArrowUpDown className="h-3.5 w-3.5" /> : sortConfig.direction === "asc" ? <ArrowUp className="h-3.5 w-3.5" /> : <ArrowDown className="h-3.5 w-3.5" />}
+        </button>
+      </th>
     );
-  }, [filtered, q, empMap]);
+  }
   const selectableRows = rows.filter(writable);
   const selectedIds = selectableRows.filter((r) => selected.includes(r.id)).map((r) => r.id);
   const allSelected = selectableRows.length > 0 && selectedIds.length === selectableRows.length;
@@ -190,8 +220,8 @@ export function PhieuPage() {
               <thead className="sticky top-0 bg-card text-left text-xs text-muted-foreground">
                 <tr>
                   {canWrite && <th className="py-2 pr-3"><Checkbox aria-label="Chọn tất cả phiếu" disabled={selectableRows.length === 0 || deleting} checked={allSelected ? true : selectedIds.length > 0 ? "indeterminate" : false} onCheckedChange={(checked) => setSelected(checked === true ? selectableRows.map((r) => r.id) : [])} /></th>}
-                  <th className="py-2 pr-3">Cảnh báo</th><th className="pr-3">Ngày</th><th className="pr-3">Số phiếu</th><th className="pr-3">Nhân viên</th>
-                  <th className="pr-3">Khách hàng</th><th className="pr-3 text-right">Doanh số</th><th className="pr-3 text-right">DT thuần NV</th><th className="pr-3 text-right">DT thuần CT</th>
+                  <th className="py-2 pr-3">Cảnh báo</th>{sortableHeader("Ngày", "record_date")}{sortableHeader("Số phiếu", "voucher_no")}{sortableHeader("Nhân viên", "employee")}
+                  {sortableHeader("Khách hàng", "customer")}{sortableHeader("Doanh số", "gross", true)}<th className="pr-3 text-right">DT thuần NV</th><th className="pr-3 text-right">DT thuần CT</th>
                   <th className="pr-3 text-right">Còn lại</th><th className="pr-3">Trạng thái</th><th className="pr-3">Ngày nợ</th><th></th>
                 </tr>
               </thead>
