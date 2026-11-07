@@ -1,5 +1,5 @@
 import type { AppRole, Employee, SalesRecord } from "./data";
-import { debtWarning, formatVND, kpiStatus, netRevenue, outstanding, periodKpi, type Warning } from "./finance";
+import { debtWarning, formatVND, kpiStatus, netRevenue, periodKpi, remainingDebt, type Warning } from "./finance";
 
 type KpiTarget = Parameters<typeof periodKpi>[0][number];
 
@@ -71,7 +71,9 @@ export function generateNotifications(
   // Upsert theo phiếu: Map khóa theo id phiếu → luôn giữ đúng 1 thông báo mới nhất.
   const debt = new Map<string, NotificationItem>();
   for (const r of mine) {
-    if (outstanding(r) <= 0) continue;
+    // Công nợ còn lại (Doanh số − Chiết khấu + VAT − Cọc − Đã thanh toán): cùng công thức với bảng Phiếu và Dashboard Công nợ.
+    const left = remainingDebt(r);
+    if (left <= 0) continue;
     const w = debtWarning(r, today);
     if (w === "safe") continue;
     const kind = w as Exclude<Warning, "safe">;
@@ -79,7 +81,7 @@ export function generateNotifications(
       key: `debt-${r.id}-${stamp}`,
       kind,
       title: `Phiếu ${r.voucher_no} ${kind === "overdue" ? "đã quá hạn" : "sắp đến hạn"}`,
-      detail: `${r.customer || "Chưa có khách hàng"} · Còn nợ ${formatVND(outstanding(r))}`,
+      detail: `${r.customer || "Chưa có khách hàng"} · Còn nợ ${formatVND(left)}`,
       createdAt,
       record: r,
     });
