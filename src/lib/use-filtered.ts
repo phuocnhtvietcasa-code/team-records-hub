@@ -1,7 +1,7 @@
 import { useMemo } from "react";
 import { useFilters } from "./filters";
 import { useEmployees, useMe, useRecords } from "./data";
-import { inPeriod, readableEmployees, recordScopeEmployees, selectedEmployees } from "./finance";
+import { inPeriod, inPeriodList, readableEmployees, recordScopeEmployees, selectedEmployees } from "./finance";
 
 export function useToday() {
   return useMemo(() => new Date(), []);
@@ -32,6 +32,14 @@ export function useFilteredRecords() {
       ),
     [records.data, listScope, period, sub, today],
   );
+  // Bảng danh sách trang Phiếu: lấy trọn kỳ, gồm cả phiếu có ngày sau hôm nay. listFiltered giữ nguyên (cắt tại hôm nay) cho chuông thông báo.
+  const listAllInPeriod = useMemo(
+    () =>
+      (records.data ?? []).filter(
+        (r) => listScope.some((e) => e.id === r.employee_id) && inPeriodList(r.record_date, period, today, sub),
+      ),
+    [records.data, listScope, period, sub, today],
+  );
   const empMap = useMemo(() => new Map((employees.data ?? []).map((e) => [e.id, e])), [employees.data]);
   return {
     filtered,
@@ -40,6 +48,7 @@ export function useFilteredRecords() {
     listEmployees,
     listScope,
     listFiltered,
+    listAllInPeriod,
     employees: employees.data ?? [],
     empMap,
     today,
