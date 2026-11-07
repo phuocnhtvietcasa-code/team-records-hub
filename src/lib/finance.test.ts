@@ -59,6 +59,17 @@ describe("team, selection and cost rules", () => {
 });
 
 describe("finance rules", () => {
+  it.each([0, null, undefined, ""])("empty accessories and VAT (%s) safely become zero everywhere", (empty) => {
+    const r = { ...base, gross: "100000000", discount: "5000000", accessories: empty, vat: empty, kts_commission: "2000000", project_cost: "4000000", nature: "cong_ty" };
+    expect(netRevenue(r)).toBe(44_500_000);
+    expect(companyRevenue(r)).toBe(44_500_000);
+    expect(formEmployeeNet(r)).toBe(44_500_000);
+    expect(formCompanyNet(r)).toBe(44_500_000);
+  });
+  it("missing or invalid monetary inputs never produce NaN", () => {
+    expect(netRevenue({})).toBe(0);
+    expect(companyRevenue({ nature: "cong_ty", gross: "invalid", discount: NaN, accessories: Infinity })).toBe(0);
+  });
   it("net revenue for individual keeps full amount", () => {
     expect(netRevenue(base)).toBe(86_000_000);
   });

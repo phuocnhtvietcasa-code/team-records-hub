@@ -111,4 +111,17 @@ describe("Phiếu doanh số: mọi vai trò xem được phiếu, chỉ Admin s
     expect(within(dialog).getByRole("button", { name: "Lưu thay đổi" })).toBeEnabled();
     expect(within(dialog).getByRole("button", { name: "Xóa" })).toBeEnabled();
   });
+
+  it("table and detail form agree on both net revenues without subtracting VAT", () => {
+    mockSession("manager");
+    const data = vi.mocked(useFilteredRecords).mock.results.at(-1)?.value;
+    const r = { ...record, gross: 100_000_000, discount: 5_000_000, accessories: 3_000_000, vat: 8_000_000, kts_commission: 2_000_000, project_cost: 4_000_000, nature: "cong_ty" };
+    vi.mocked(useFilteredRecords).mockReturnValue({ ...data, filtered: [r], listFiltered: [r] });
+    renderPage();
+    const row = screen.getByRole("button", { name: "Xem phiếu P001" }).closest("tr");
+    if (!row) throw new Error("Voucher row missing");
+    expect(within(row).getAllByText("43.000.000 đ")).toHaveLength(2);
+    fireEvent.click(screen.getByRole("button", { name: "Xem phiếu P001" }));
+    expect(within(screen.getByRole("dialog")).getAllByText("43.000.000 đ")).toHaveLength(2);
+  });
 });

@@ -31,9 +31,10 @@ describe("buildOfflineAppHtml", () => {
     for (const id of ["f-rec", "f-emp", "f-kpi"]) expect(html).toContain(id);
   });
 
-  it("replicates the finance formulas from src/lib/finance.ts", () => {
-    expect(html).toContain("r.gross-r.discount-r.accessories-r.vat-r.kts_commission-r.project_cost");
-    expect(html).toContain('r.nature==="cong_ty"?0.5:1');
-    expect(html).toContain("Math.max(r.gross-r.deposit,0)");
+  it("uses the shared no-VAT revenue formula for the offline edition", () => {
+    const start = html.indexOf("var calculateNetRevenue=");
+    const end = html.indexOf("function isFullyPaid", start);
+    const calculate = new Function(`${html.slice(start, end)}; return calculateNetRevenue;`)();
+    expect(calculate({ gross: "100000000", discount: "5000000", accessories: null, vat: "8000000", nature: "cong_ty" })).toEqual({ net: 95_000_000, employee: 47_500_000, company: 47_500_000 });
   });
 });

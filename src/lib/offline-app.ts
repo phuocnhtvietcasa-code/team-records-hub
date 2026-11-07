@@ -1,5 +1,6 @@
 import type { Database } from "@/integrations/supabase/types";
 import type { Employee, SalesRecord } from "./data";
+import { calculateNetRevenue } from "./finance";
 
 type KpiTarget = Database["public"]["Tables"]["kpi_targets"]["Row"];
 
@@ -71,11 +72,11 @@ var db=load();
 var view="doanh-so",period="month",sel=null,search="",modal=null;
 
 /* ===== Finance (mirrors src/lib/finance.ts) ===== */
-function netBefore(r){return r.gross-r.discount-r.accessories-r.vat-r.kts_commission-r.project_cost}
-function netRevenue(r){return netBefore(r)*(r.nature==="cong_ty"?0.5:1)}
-function formEmployeeNet(r){return (r.gross-r.discount-r.accessories-r.kts_commission-r.project_cost)*(r.nature==="cong_ty"?0.5:1)}
-function companyRevenue(r){return r.nature==="cong_ty"?netBefore(r)/2:0}
-function formCompanyNet(r){return r.nature==="cong_ty"?(r.gross-r.discount-r.accessories-r.kts_commission-r.project_cost)/2:0}
+var calculateNetRevenue=${calculateNetRevenue.toString()};
+function netBefore(r){return calculateNetRevenue(r).net}
+function netRevenue(r){return calculateNetRevenue(r).employee}
+function companyRevenue(r){return calculateNetRevenue(r).company}
+var formEmployeeNet=netRevenue,formCompanyNet=companyRevenue;
 function isFullyPaid(r){return r.debt_status==="thanh_toan_du"||r.debt_status==="thua_tien"}
 function outstanding(r){return isFullyPaid(r)?0:Math.max(r.gross-r.deposit,0)}
 function collected(r){return r.gross-outstanding(r)}
