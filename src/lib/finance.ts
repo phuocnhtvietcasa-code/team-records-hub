@@ -33,7 +33,7 @@ export interface RecordAmounts {
   debt_status: string;
 }
 
-type RevenueInput = Partial<Record<"gross" | "discount" | "accessories" | "vat" | "kts_commission" | "project_cost", number | string | null>> & { nature?: string | null };
+type RevenueInput = Partial<Record<"gross" | "discount" | "accessories" | "vat" | "kts_commission" | "project_cost", number | string | null | undefined>> & { nature?: string | null | undefined };
 
 /** Shared form/table/dashboard formula: normalize money, but do not deduct VAT. */
 export function calculateNetRevenue(r: RevenueInput) {
