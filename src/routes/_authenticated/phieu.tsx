@@ -54,7 +54,8 @@ export function PhieuPage() {
   const [selected, setSelected] = useState<string[]>([]);
   const [deleteIds, setDeleteIds] = useState<string[] | null>(null);
   const [deleting, setDeleting] = useState(false);
-  const [sortConfig, setSortConfig] = useState<{ key: SortKey; direction: SortDirection }>({ key: "voucher_no", direction: "asc" });
+  // Sửa: Mặc định sort theo ngày và sắp xếp giảm dần (desc)
+  const [sortConfig, setSortConfig] = useState<{ key: SortKey; direction: SortDirection }>({ key: "record_date", direction: "desc" });
   const writable = (r: SalesRecord) => canWriteEmployeeRecord(role, me?.employee?.id, r.employee_id);
 
   const myEmpId = me?.employee?.id ?? "";
@@ -69,11 +70,18 @@ export function PhieuPage() {
       : [...filtered];
     return matchingRows.sort((a, b) => {
       let comparison = 0;
-      if (sortConfig.key === "gross") comparison = Number(a.gross) - Number(b.gross);
-      else if (sortConfig.key === "record_date") comparison = a.record_date.localeCompare(b.record_date);
+      if (sortConfig.key === "gross") {
+        comparison = Number(a.gross) - Number(b.gross);
+      }
+      else if (sortConfig.key === "record_date") {
+        // Sửa: So sánh ngày tháng dưới dạng timestamp (Date)
+        comparison = new Date(a.record_date).getTime() - new Date(b.record_date).getTime();
+      }
       else if (sortConfig.key === "employee") {
         comparison = (empMap.get(a.employee_id)?.full_name ?? "").localeCompare(empMap.get(b.employee_id)?.full_name ?? "", "vi");
-      } else comparison = a[sortConfig.key].localeCompare(b[sortConfig.key], "vi", { numeric: true, sensitivity: "base" });
+      } else {
+        comparison = a[sortConfig.key].localeCompare(b[sortConfig.key], "vi", { numeric: true, sensitivity: "base" });
+      }
       return sortConfig.direction === "asc" ? comparison : -comparison;
     });
   }, [filtered, q, empMap, sortConfig]);
