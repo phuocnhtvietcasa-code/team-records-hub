@@ -48,7 +48,8 @@ type SortDirection = "asc" | "desc";
 export function PhieuPage() {
   const qc = useQueryClient();
   const { canManage, canWrite, isAdmin, me, role } = useMe();
-  const { listFiltered: filtered, listEmployees, employees, empMap, today } = useFilteredRecords();
+  // listAllInPeriod: trọn kỳ đang lọc, gồm cả phiếu có ngày ghi nhận sau hôm nay (nhập trước).
+  const { listAllInPeriod: filtered, listEmployees, employees, empMap, today } = useFilteredRecords();
   const [q, setQ] = useState("");
   const [editing, setEditing] = useState<SalesRecord | null>(null);
   const [selected, setSelected] = useState<string[]>([]);
