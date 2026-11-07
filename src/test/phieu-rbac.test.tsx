@@ -112,6 +112,30 @@ describe("Phiếu doanh số: mọi vai trò xem được phiếu, chỉ Admin s
     expect(within(dialog).getByRole("button", { name: "Xóa" })).toBeEnabled();
   });
 
+  it("sorts vouchers ascending by default and toggles every sortable column", () => {
+    const employeeB = { ...employee, id: "e2", full_name: "Nhân viên B" };
+    const p002 = { ...record, id: "r2", voucher_no: "P002", customer: "Khách B", gross: 200, record_date: "2026-10-29" };
+    const p010 = { ...record, id: "r10", voucher_no: "P010", employee_id: "e2", customer: "Khách A", gross: 100, record_date: "2026-10-30" };
+    mockSession("manager", [p010, p002], [employee, employeeB]);
+    renderPage();
+    const voucherOrder = () => screen.getAllByRole("button", { name: /^Xem phiếu / }).map((button) => button.textContent);
+
+    expect(voucherOrder()).toEqual(["P002", "P010"]);
+    const cases = [
+      { header: "Số phiếu", ascending: ["P002", "P010"], descending: ["P010", "P002"] },
+      { header: "Ngày", ascending: ["P002", "P010"], descending: ["P010", "P002"] },
+      { header: "Nhân viên", ascending: ["P002", "P010"], descending: ["P010", "P002"] },
+      { header: "Khách hàng", ascending: ["P010", "P002"], descending: ["P002", "P010"] },
+      { header: "Doanh số", ascending: ["P010", "P002"], descending: ["P002", "P010"] },
+    ];
+    for (const testCase of cases) {
+      fireEvent.click(screen.getByRole("button", { name: testCase.header }));
+      expect(voucherOrder()).toEqual(testCase.ascending);
+      fireEvent.click(screen.getByRole("button", { name: testCase.header }));
+      expect(voucherOrder()).toEqual(testCase.descending);
+    }
+  });
+
   it("table and detail form agree on both net revenues without subtracting VAT", () => {
     mockSession("manager");
     const data = vi.mocked(useFilteredRecords).mock.results.at(-1)?.value;

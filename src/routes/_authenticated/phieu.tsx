@@ -220,8 +220,8 @@ export function PhieuPage() {
               <thead className="sticky top-0 bg-card text-left text-xs text-muted-foreground">
                 <tr>
                   {canWrite && <th className="py-2 pr-3"><Checkbox aria-label="Chọn tất cả phiếu" disabled={selectableRows.length === 0 || deleting} checked={allSelected ? true : selectedIds.length > 0 ? "indeterminate" : false} onCheckedChange={(checked) => setSelected(checked === true ? selectableRows.map((r) => r.id) : [])} /></th>}
-                  <th className="py-2 pr-3">Cảnh báo</th><th className="pr-3">Ngày</th><th className="pr-3">Số phiếu</th><th className="pr-3">Nhân viên</th>
-                  <th className="pr-3">Khách hàng</th><th className="pr-3 text-right">Doanh số</th><th className="pr-3 text-right">DT thuần NV</th><th className="pr-3 text-right">DT thuần CT</th>
+                  <th className="py-2 pr-3">Cảnh báo</th>{sortableHeader("Ngày", "record_date")}{sortableHeader("Số phiếu", "voucher_no")}{sortableHeader("Nhân viên", "employee")}
+                  {sortableHeader("Khách hàng", "customer")}{sortableHeader("Doanh số", "gross", true)}<th className="pr-3 text-right">DT thuần NV</th><th className="pr-3 text-right">DT thuần CT</th>
                   <th className="pr-3 text-right">Còn lại</th><th className="pr-3">Trạng thái</th><th className="pr-3">Ngày nợ</th><th></th>
                 </tr>
               </thead>
