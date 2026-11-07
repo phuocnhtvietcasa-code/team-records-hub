@@ -46,7 +46,7 @@ const record: SalesRecord = {
   debt_status: "thanh_toan_1_phan",
 };
 
-function mockSession(role: "admin" | "manager" | "staff") {
+function mockSession(role: "admin" | "manager" | "staff", records: SalesRecord[] = [record], employeeList: Employee[] = [employee]) {
   vi.mocked(useMe).mockReturnValue({
     me: { id: "u1", email: "u@x", role, employee },
     role,
@@ -55,14 +55,14 @@ function mockSession(role: "admin" | "manager" | "staff") {
     canWrite: role === "admin",
   });
   vi.mocked(useFilteredRecords).mockReturnValue({
-    filtered: [record],
-    scope: [employee],
-    availableEmployees: [employee],
-    listEmployees: [employee],
-    listScope: [employee],
-    listFiltered: [record],
-    employees: [employee],
-    empMap: new Map([["e1", employee]]),
+    filtered: records,
+    scope: employeeList,
+    availableEmployees: employeeList,
+    listEmployees: employeeList,
+    listScope: employeeList,
+    listFiltered: records,
+    employees: employeeList,
+    empMap: new Map(employeeList.map((item) => [item.id, item])),
     today: new Date("2026-10-31T00:00:00Z"),
     loading: false,
   });
