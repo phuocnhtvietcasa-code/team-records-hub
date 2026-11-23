@@ -44,50 +44,196 @@ export interface SalesReportData {
 }
 
 export async function exportSalesReport(format: ExportFormat, d: SalesReportData) {
-  const overview: [string, string][] = [
-    ["Phạm vi", d.scopeLabel],
-    ["Kỳ báo cáo", d.periodLabel],
-    ["Tổng doanh số gốc", formatVND(d.gross)],
-    [d.netLabel, formatVND(d.net)],
-    ["Số phiếu doanh số", String(d.count)],
-    ["Mục tiêu KPI", d.target > 0 ? formatVND(d.target) : "Chưa đặt"],
-    ["Hoàn thành KPI", d.target > 0 ? `${d.pct.toFixed(1)}% (${d.status})` : "—"],
-  ];
-  const empHead = ["Nhân viên", "Số phiếu", d.netLabel.replace("DT thuần", "DT thuần"), "Mục tiêu KPI", "Hoàn thành"];
-  const empRows = d.perEmp.map((e) => [
-    e.name,
-    String(e.count),
-    formatVND(e.sales),
-    e.target > 0 ? formatVND(e.target) : "—",
-    e.target > 0 ? `${e.pct.toFixed(1)}%` : "—",
+  const employeeNet = d.perEmp.reduce((sum, employee) => sum + employee.sales, 0);
+  const employeeCount = d.perEmp.reduce((sum, employee) => sum + employee.count, 0);
+  const employeeTarget = d.perEmp.reduce((sum, employee) => sum + employee.target, 0);
+  const directCompanyNet = d.net - employeeNet;
+  const hasDirectCompanyNet = directCompanyNet > 0;
+  const exportedAt = new Intl.DateTimeFormat("vi-VN", { dateStyle: "short", timeStyle: "short" }).format(new Date());
+  const escapeHtml = (value: string) => value.replace(/[&<>"']/g, (character) => ({
+    "&": "&amp;",
+    "<": "&lt;",
+    ">": "&gt;",
+    '"': "&quot;",
+    "'": "&#39;",
+  })[character] ?? character);
+  const amount = (value: number) => escapeHtml(formatVND(value));
+  const percent = (value: number) => `${value.toFixed(1)}%`;
+  const completionCell = (value: number, hasTarget: boolean) => {
+    if (!hasTarget) return '<span class="no-target">—</span>';
+    const color = value >= 100 ? "#15803D" : "#C2410C";
+    const width = Math.min(100, Math.max(0, value));
+    return `<div class="completion"><span>${percent(value)}</span><span class="progress" aria-hidden="true"><span style="width:${width}%;background:${color}"></span></span></div>`;
+  };
+  const employeeHead = ["Nhân viên", "Số phiếu", "DT thuần", "Mục tiêu KPI", "Hoàn thành"];
+  const employeeExcelRows = d.perEmp.map((employee) => [
+    employee.name,
+    String(employee.count),
+    formatVND(employee.sales),
+    employee.target > 0 ? formatVND(employee.target) : "—",
+    employee.target > 0 ? percent(employee.pct) : "—",
   ]);
+  const totalExcelRows: string[][] = [[
+    "Tổng DT thuần Nhân viên",
+    String(employeeCount),
+    formatVND(employeeNet),
+    formatVND(employeeTarget),
+    employeeTarget > 0 ? percent(employeeNet / employeeTarget * 100) : "—",
+  ]];
+  if (hasDirectCompanyNet) {
+    totalExcelRows.push(["DT thuần trực tiếp Công ty", "—", formatVND(directCompanyNet), "—", "—"]);
+    totalExcelRows.push(["TỔNG DT THUẦN CÔNG TY", String(d.count), formatVND(d.net), d.target > 0 ? formatVND(d.target) : "—", d.target > 0 ? percent(d.pct) : "—"]);
+  }
   const base = `Bao-cao-doanh-so-${stamp()}`;
   if (format === "xlsx") {
     const wb = utils.book_new();
-    const ws = utils.aoa_to_sheet([["BÁO CÁO DOANH SỐ — VIETCASA"], [], ...overview, [], ["CHI TIẾT THEO NHÂN VIÊN"], empHead, ...empRows]);
-    ws["!cols"] = [{ wch: 28 }, { wch: 22 }, { wch: 22 }, { wch: 22 }, { wch: 14 }];
+    const ws = utils.aoa_to_sheet([
+      ["VIETCASA — BÁO CÁO KẾT QUẢ KINH DOANH"],
+      ["Phạm vi", d.scopeLabel],
+      ["Kỳ báo cáo", d.periodLabel],
+      ["Ngày giờ xuất file", exportedAt],
+      ["DT thuần Công ty", formatVND(d.net)],
+      ["Tổng doanh số gốc", formatVND(d.gross)],
+      ["Số phiếu doanh số", String(d.count)],
+      ["Hoàn thành KPI", d.target > 0 ? `${percent(d.pct)} (${d.pct >= 100 ? "Đạt KPI" : "Chưa đạt"}) · Mục tiêu ${formatVND(d.target)}` : "— · Chưa đặt KPI"],
+      [],
+      ["CHI TIẾT DOANH SỐ THEO NHÂN VIÊN"],
+      employeeHead,
+      ...employeeExcelRows,
+      ...totalExcelRows,
+    ]);
+    ws["!cols"] = [{ wch: 34 }, { wch: 16 }, { wch: 22 }, { wch: 22 }, { wch: 20 }];
     utils.book_append_sheet(wb, ws, "Doanh số");
     writeFile(wb, `${base}.xlsx`);
     return;
   }
-  const { doc, autoTable } = await makePdf("BÁO CÁO DOANH SỐ — VIETCASA", `${d.scopeLabel} · ${d.periodLabel}`);
-  autoTable(doc, {
-    startY: 28,
-    head: [["Chỉ số", "Giá trị"]],
-    body: overview,
-    styles: { font: "Roboto", fontSize: 9 },
-    headStyles: { font: "Roboto", fontStyle: "bold" },
-    margin: { left: 14, right: 14 },
-  });
-  autoTable(doc, {
-    startY: (doc as unknown as { lastAutoTable: { finalY: number } }).lastAutoTable.finalY + 8,
-    head: [empHead],
-    body: empRows,
-    styles: { font: "Roboto", fontSize: 9 },
-    headStyles: { font: "Roboto", fontStyle: "bold" },
-    margin: { left: 14, right: 14 },
-  });
-  doc.save(`${base}.pdf`);
+  const employeeRows = d.perEmp.map((employee) => `
+    <tr>
+      <td class="employee-name">${escapeHtml(employee.name)}</td>
+      <td class="number">${employee.count}</td>
+      <td class="number">${amount(employee.sales)}</td>
+      <td class="number">${employee.target > 0 ? amount(employee.target) : "—"}</td>
+      <td class="number">${completionCell(employee.pct, employee.target > 0)}</td>
+    </tr>`).join("");
+  const employeeTotalPct = employeeTarget > 0 ? employeeNet / employeeTarget * 100 : 0;
+  const companyTotals = hasDirectCompanyNet ? `
+    <tr class="direct-total">
+      <td>DT thuần trực tiếp Công ty</td><td class="number">—</td><td class="number">${amount(directCompanyNet)}</td><td class="number">—</td><td class="number">—</td>
+    </tr>
+    <tr class="company-total">
+      <td>TỔNG DT THUẦN CÔNG TY</td><td class="number">${d.count}</td><td class="number">${amount(d.net)}</td><td class="number">${d.target > 0 ? amount(d.target) : "—"}</td><td class="number">${completionCell(d.pct, d.target > 0)}</td>
+    </tr>` : "";
+  const kpiStatus = d.target > 0 ? (d.pct >= 100 ? "Đạt KPI" : "Chưa đạt") : "Chưa đặt KPI";
+  const kpiClass = d.target > 0 ? (d.pct >= 100 ? "good" : "behind") : "unset";
+  const html = `<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>${base}</title>
+  <style>
+    @page { size: A4 portrait; margin: 12mm; }
+    :root { color-scheme: light; font-family: Arial, Helvetica, sans-serif; color: #0F172A; background: #fff; }
+    * { box-sizing: border-box; }
+    body { margin: 0; background: #fff; color: #0F172A; font-size: 10pt; }
+    .report { width: 100%; max-width: 186mm; margin: 0 auto; }
+    .header { display: grid; grid-template-columns: 1fr 1fr; gap: 8mm; align-items: start; padding-bottom: 6mm; border-bottom: 1px solid #CBD5E1; }
+    .brand { margin: 0; color: #1E293B; font-size: 21pt; font-weight: 800; letter-spacing: .12em; }
+    .brand span { color: #C2410C; }
+    h1 { margin: 2mm 0 0; color: #1E293B; font-size: 14pt; line-height: 1.25; letter-spacing: .015em; }
+    .meta { display: grid; gap: 2.2mm; margin: 0; }
+    .meta div { display: grid; grid-template-columns: 27mm 1fr; gap: 2mm; }
+    .meta dt { color: #64748B; }
+    .meta dd { margin: 0; text-align: right; font-weight: 600; overflow-wrap: anywhere; }
+    .overview { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 3mm; margin: 6mm 0 8mm; }
+    .card { min-height: 27mm; padding: 4mm 3.5mm; border: 1px solid #E2E8F0; border-radius: 3mm; background: #F8FAFC; }
+    .card.primary { border-color: #1E293B; background: #1E293B; color: #fff; }
+    .card-label { min-height: 8mm; color: #64748B; font-size: 8pt; font-weight: 600; line-height: 1.25; }
+    .primary .card-label { color: #FED7AA; }
+    .card-value { margin-top: 2mm; color: #0F172A; font-size: 12pt; font-weight: 700; line-height: 1.2; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+    .primary .card-value { color: #fff; font-size: 13pt; }
+    .card-note { margin-top: 1.5mm; color: #64748B; font-size: 7.5pt; line-height: 1.25; }
+    .primary .card-note { color: #CBD5E1; }
+    .badge { display: inline-block; margin-top: 1.5mm; padding: 1mm 2mm; border-radius: 999px; font-size: 7pt; font-weight: 700; }
+    .badge.good { background: #DCFCE7; color: #166534; }
+    .badge.behind { background: #FFEDD5; color: #9A3412; }
+    .badge.unset { background: #E2E8F0; color: #475569; }
+    h2 { margin: 0 0 3mm; color: #1E293B; font-size: 11pt; letter-spacing: .04em; }
+    table { width: 100%; border-collapse: collapse; table-layout: fixed; font-size: 8.5pt; }
+    col.name { width: 30%; } col.count { width: 12%; } col.sales { width: 20%; } col.target { width: 20%; } col.pct { width: 18%; }
+    thead { display: table-header-group; }
+    th, td { padding: 2.7mm 2mm; border: 1px solid #E2E8F0; vertical-align: middle; }
+    th { background: #F1F5F9; color: #0F172A; font-weight: 700; text-align: right; }
+    th:first-child { text-align: left; }
+    td { background: #fff; }
+    td.employee-name { text-align: left; overflow-wrap: anywhere; }
+    .number { text-align: right; font-variant-numeric: tabular-nums; }
+    .completion { display: grid; justify-items: end; gap: 1.4mm; white-space: nowrap; }
+    .progress { display: block; width: 19mm; height: 1.5mm; overflow: hidden; border-radius: 99px; background: #E2E8F0; }
+    .progress span { display: block; height: 100%; border-radius: inherit; }
+    .no-target { color: #94A3B8; }
+    .employee-total td { background: #F8FAFC; font-weight: 700; }
+    .direct-total td { background: #FFF7ED; font-weight: 600; }
+    .company-total td { border-top: 2px solid #1E293B; background: #F1F5F9; color: #1E293B; font-weight: 800; }
+    .footer { display: grid; grid-template-columns: 1.3fr 1fr; gap: 10mm; align-items: end; margin-top: 10mm; padding-top: 4mm; border-top: 1px solid #E2E8F0; }
+    .source { color: #64748B; font-size: 7.5pt; line-height: 1.5; }
+    .signatures { display: grid; grid-template-columns: 1fr 1fr; gap: 8mm; text-align: center; }
+    .signature { min-height: 23mm; color: #334155; font-size: 8pt; font-weight: 700; }
+    .signature span { display: block; margin-top: 18mm; padding-top: 2mm; border-top: 1px solid #94A3B8; }
+    @media print {
+      html, body { width: 100%; margin: 0; background: #fff; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+      .report { max-width: none; margin: 0; }
+      .header, .overview, .footer { break-inside: avoid; page-break-inside: avoid; }
+      tr, th, td { break-inside: avoid; page-break-inside: avoid; }
+      .company-total { break-before: avoid; page-break-before: avoid; }
+    }
+    @media screen {
+      body { padding: 12mm; background: #E2E8F0; }
+      .report { padding: 12mm; background: white; box-shadow: 0 8px 30px #0F172A1A; }
+    }
+  </style>
+</head>
+<body>
+  <main class="report">
+    <header class="header">
+      <div><p class="brand">VIET<span>CASA</span></p><h1>BÁO CÁO KẾT QUẢ KINH DOANH</h1></div>
+      <dl class="meta">
+        <div><dt>Phạm vi</dt><dd>${escapeHtml(d.scopeLabel)}</dd></div>
+        <div><dt>Kỳ báo cáo</dt><dd>${escapeHtml(d.periodLabel)}</dd></div>
+        <div><dt>Ngày giờ xuất file</dt><dd>${escapeHtml(exportedAt)}</dd></div>
+      </dl>
+    </header>
+    <section class="overview" aria-label="Tổng quan">
+      <article class="card primary"><div class="card-label">DT thuần Công ty</div><div class="card-value">${amount(d.net)}</div><div class="card-note">NV + DT thuần trực tiếp Công ty</div></article>
+      <article class="card"><div class="card-label">Tổng doanh số gốc</div><div class="card-value">${amount(d.gross)}</div></article>
+      <article class="card"><div class="card-label">Số phiếu doanh số</div><div class="card-value">${d.count.toLocaleString("vi-VN")}</div></article>
+      <article class="card"><div class="card-label">Hoàn thành KPI</div><div class="card-value">${d.target > 0 ? percent(d.pct) : "—"}</div><div class="card-note">Mục tiêu: ${d.target > 0 ? amount(d.target) : "Chưa đặt"}</div><span class="badge ${kpiClass}">${kpiStatus}</span></article>
+    </section>
+    <section>
+      <h2>CHI TIẾT DOANH SỐ THEO NHÂN VIÊN</h2>
+      <table>
+        <colgroup><col class="name"><col class="count"><col class="sales"><col class="target"><col class="pct"></colgroup>
+        <thead><tr><th>Nhân viên</th><th>Số phiếu</th><th>DT thuần</th><th>Mục tiêu KPI</th><th>Hoàn thành</th></tr></thead>
+        <tbody>
+          ${employeeRows}
+          <tr class="employee-total"><td>Tổng DT thuần Nhân viên</td><td class="number">${employeeCount}</td><td class="number">${amount(employeeNet)}</td><td class="number">${amount(employeeTarget)}</td><td class="number">${completionCell(employeeTotalPct, employeeTarget > 0)}</td></tr>
+          ${companyTotals}
+        </tbody>
+      </table>
+    </section>
+    <footer class="footer">
+      <div class="source">Nguồn trích xuất: Hệ thống VietCasa<br>DT thuần Công ty = Tổng DT thuần NV + DT thuần trực tiếp Công ty</div>
+      <div class="signatures"><div class="signature"><span>Người lập biểu</span></div><div class="signature"><span>Ban Giám Đốc</span></div></div>
+    </footer>
+  </main>
+  <script>window.addEventListener("load", () => setTimeout(() => window.print(), 250));</script>
+</body>
+</html>`;
+  const reportWindow = window.open("", "_blank");
+  if (!reportWindow) throw new Error("Trình duyệt đang chặn cửa sổ in báo cáo.");
+  reportWindow.document.open();
+  reportWindow.document.write(html);
+  reportWindow.document.close();
 }
 
 // ---- Báo cáo Công nợ ----
