@@ -294,22 +294,156 @@ export async function exportDebtReport(format: ExportFormat, d: DebtReportData) 
     writeFile(wb, `${base}.xlsx`);
     return;
   }
-  const { doc, autoTable } = await makePdf("BÁO CÁO CÔNG NỢ — VIETCASA", `${d.scopeLabel} · ${d.periodLabel}`);
-  autoTable(doc, {
-    startY: 28,
-    head: [["Chỉ số", "Giá trị"]],
-    body: summary,
-    styles: { font: "Roboto", fontSize: 9 },
-    headStyles: { font: "Roboto", fontStyle: "bold" },
-    margin: { left: 14, right: 14 },
-  });
-  autoTable(doc, {
-    startY: (doc as unknown as { lastAutoTable: { finalY: number } }).lastAutoTable.finalY + 8,
-    head: [head],
-    body: rows,
-    styles: { font: "Roboto", fontSize: 9 },
-    headStyles: { font: "Roboto", fontStyle: "bold" },
-    margin: { left: 14, right: 14 },
-  });
-  doc.save(`${base}.pdf`);
+  const exportedAt = new Intl.DateTimeFormat("vi-VN", { dateStyle: "short", timeStyle: "short" }).format(new Date());
+  const escapeHtml = (value: string) => value.replace(/[&<>"']/g, (character) => ({
+    "&": "&amp;",
+    "<": "&lt;",
+    ">": "&gt;",
+    '"': "&quot;",
+    "'": "&#39;",
+  })[character] ?? character);
+  const amount = (value: number) => escapeHtml(formatVND(value));
+  const amountCell = (value: number, kind: "fresh" | "soon" | "overdue") => {
+    const state = value === 0 ? "amount-zero" : kind === "soon" ? "amount-soon" : kind === "overdue" ? "amount-overdue" : "";
+    return `<span class="${state}">${amount(value)}</span>`;
+  };
+  const employeeRows = d.groups.map((g) => {
+    const groupTotals = g.rows.reduce(
+      (acc, r) => ({ fresh: acc.fresh + r.fresh, soon: acc.soon + r.soon, overdue: acc.overdue + r.overdue }),
+      { fresh: 0, soon: 0, overdue: 0 },
+    );
+    const customerRows = g.rows.map((r, i) => `
+          <tr>
+            <td class="employee-name">${i === 0 ? escapeHtml(g.employee) : ""}</td>
+            <td class="customer-name">${escapeHtml(r.customer)}</td>
+            <td class="number">${amountCell(r.fresh, "fresh")}</td>
+            <td class="number">${amountCell(r.soon, "soon")}</td>
+            <td class="number">${amountCell(r.overdue, "overdue")}</td>
+            <td class="number">${amount(r.fresh + r.soon + r.overdue)}</td>
+          </tr>`).join("");
+    return `<tbody class="employee-group">
+        ${customerRows}
+        <tr class="employee-total">
+          <td colspan="2">Cộng — ${escapeHtml(g.employee)}</td>
+          <td class="number">${amountCell(groupTotals.fresh, "fresh")}</td>
+          <td class="number">${amountCell(groupTotals.soon, "soon")}</td>
+          <td class="number">${amountCell(groupTotals.overdue, "overdue")}</td>
+          <td class="number">${amount(groupTotals.fresh + groupTotals.soon + groupTotals.overdue)}</td>
+        </tr>
+      </tbody>`;
+  }).join("");
+  const overduePercent = d.totalDebt > 0 ? (d.totalOverdue / d.totalDebt * 100).toFixed(1) : "0.0";
+  const html = `<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>${base}</title>
+  <style>
+    @page { size: A4 portrait; margin: 12mm; }
+    :root { color-scheme: light; font-family: Arial, Helvetica, sans-serif; color: #0F172A; background: #fff; }
+    * { box-sizing: border-box; }
+    body { margin: 0; background: #fff; color: #0F172A; font-size: 9pt; }
+    .report { width: 100%; max-width: 186mm; margin: 0 auto; }
+    .header { display: grid; grid-template-columns: 1fr 1fr; gap: 8mm; align-items: start; padding-bottom: 5mm; border-bottom: 1px solid #CBD5E1; }
+    .brand { margin: 0; color: #1E293B; font-size: 21pt; font-weight: 800; letter-spacing: .12em; }
+    .brand span { color: #C2410C; }
+    h1 { margin: 2mm 0 0; color: #1E293B; font-size: 14pt; line-height: 1.25; letter-spacing: .015em; }
+    .meta { display: grid; gap: 2mm; margin: 0; }
+    .meta div { display: grid; grid-template-columns: 27mm 1fr; gap: 2mm; }
+    .meta dt { color: #64748B; }
+    .meta dd { margin: 0; text-align: right; font-weight: 600; overflow-wrap: anywhere; }
+    .overview { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 3mm; margin: 5mm 0 7mm; }
+    .card { min-height: 26mm; padding: 3.5mm 3mm; border: 1px solid #E2E8F0; border-radius: 3mm; background: #F8FAFC; }
+    .card.primary { border-color: #1E293B; background: #1E293B; color: #fff; }
+    .card.soon { border-color: #FDE68A; background: #FFFBEB; }
+    .card.overdue { border-color: #FECACA; background: #FEF2F2; }
+    .card-label { min-height: 8mm; color: #64748B; font-size: 7.5pt; font-weight: 600; line-height: 1.25; }
+    .primary .card-label { color: #FED7AA; }
+    .soon .card-label, .soon .card-value { color: #B45309; }
+    .overdue .card-label, .overdue .card-value { color: #B91C1C; }
+    .card-value { margin-top: 2mm; color: #0F172A; font-size: 10pt; font-weight: 700; line-height: 1.2; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+    .primary .card-value { color: #fff; font-size: 11pt; }
+    .badge { display: inline-block; margin-top: 1.5mm; padding: 1mm 1.8mm; border-radius: 999px; background: #FEE2E2; color: #991B1B; font-size: 6.5pt; font-weight: 700; }
+    h2 { margin: 0 0 2.5mm; color: #1E293B; font-size: 10pt; letter-spacing: .035em; }
+    table { width: 100%; border-collapse: collapse; table-layout: fixed; font-size: 7.2pt; }
+    col.employee { width: 16%; } col.customer { width: 28%; } col.money { width: 14%; }
+    thead { display: table-header-group; }
+    th, td { padding: 1.8mm 1.4mm; border: 1px solid #E2E8F0; vertical-align: middle; }
+    th { background: #F1F5F9; color: #0F172A; font-weight: 700; text-align: left; }
+    th.number, td.number { text-align: right; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+    .employee-name, .customer-name { text-align: left; overflow-wrap: anywhere; }
+    .employee-name { font-weight: 600; }
+    .amount-zero { color: #94A3B8; }
+    .amount-soon { color: #B45309; }
+    .amount-overdue { color: #B91C1C; font-weight: 600; }
+    .employee-total td { background: #F8FAFC; font-weight: 600; }
+    .employee-total td:first-child { text-align: left; }
+    .grand-total td { border-top: 2px solid #1E293B; background: #F1F5F9; color: #0F172A; font-weight: 800; }
+    .grand-total td.number { text-align: right; }
+    .grand-total .amount-overdue { font-weight: 800; }
+    .footer { display: grid; grid-template-columns: 1fr 1.7fr; gap: 7mm; align-items: end; margin-top: 8mm; padding-top: 4mm; border-top: 1px solid #E2E8F0; }
+    .source { color: #64748B; font-size: 7.5pt; line-height: 1.5; }
+    .signatures { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 4mm; text-align: center; }
+    .signature { min-height: 22mm; color: #334155; font-size: 7.5pt; font-weight: 700; }
+    .signature span { display: block; margin-top: 17mm; padding-top: 2mm; border-top: 1px solid #94A3B8; }
+    @media print {
+      html, body { width: 100%; margin: 0; background: #fff; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+      .report { max-width: none; margin: 0; }
+      .header, .overview, .footer { break-inside: avoid; page-break-inside: avoid; }
+      tr, th, td { break-inside: avoid; page-break-inside: avoid; }
+      .employee-total { break-before: avoid; page-break-before: avoid; }
+    }
+    @media screen {
+      body { padding: 12mm; background: #E2E8F0; }
+      .report { padding: 12mm; background: white; box-shadow: 0 8px 30px #0F172A1A; }
+    }
+  </style>
+</head>
+<body>
+  <main class="report">
+    <header class="header">
+      <div><p class="brand">VIET<span>CASA</span></p><h1>BÁO CÁO CÔNG NỢ PHẢI THU</h1></div>
+      <dl class="meta">
+        <div><dt>Phạm vi</dt><dd>${escapeHtml(d.scopeLabel)}</dd></div>
+        <div><dt>Kỳ báo cáo</dt><dd>${escapeHtml(d.periodLabel)}</dd></div>
+        <div><dt>Ngày giờ xuất file</dt><dd>${escapeHtml(exportedAt)}</dd></div>
+      </dl>
+    </header>
+    <section class="overview" aria-label="Tổng quan">
+      <article class="card primary"><div class="card-label">Tổng công nợ phải thu</div><div class="card-value">${amount(d.totalDebt)}</div></article>
+      <article class="card"><div class="card-label">Công nợ mới</div><div class="card-value">${amount(totals.fresh)}</div></article>
+      <article class="card soon"><div class="card-label">Sắp đến hạn (&lt;7 ngày)</div><div class="card-value">${amount(d.totalSoon)}</div></article>
+      <article class="card overdue"><div class="card-label">Quá hạn</div><div class="card-value">${amount(d.totalOverdue)}</div><span class="badge">${overduePercent}% tỷ trọng quá hạn</span></article>
+    </section>
+    <section>
+      <h2>CHI TIẾT CÔNG NỢ THEO NHÂN VIÊN &amp; KHÁCH HÀNG</h2>
+      <table>
+        <colgroup><col class="employee"><col class="customer"><col class="money"><col class="money"><col class="money"><col class="money"></colgroup>
+        <thead><tr><th>Nhân viên</th><th>Khách hàng / Công trình</th><th class="number">Công nợ mới</th><th class="number">Sắp đến hạn</th><th class="number">Quá hạn</th><th class="number">Tổng</th></tr></thead>
+        ${employeeRows}
+        <tbody>
+          <tr class="grand-total">
+            <td colspan="2">TỔNG CỘNG</td>
+            <td class="number">${amountCell(totals.fresh, "fresh")}</td>
+            <td class="number">${amountCell(totals.soon, "soon")}</td>
+            <td class="number">${amountCell(totals.overdue, "overdue")}</td>
+            <td class="number">${amount(d.totalDebt)}</td>
+          </tr>
+        </tbody>
+      </table>
+    </section>
+    <footer class="footer">
+      <div class="source">Nguồn trích xuất từ hệ thống VietCasa</div>
+      <div class="signatures"><div class="signature"><span>Người lập biểu</span></div><div class="signature"><span>Kế toán công nợ</span></div><div class="signature"><span>Ban Giám Đốc</span></div></div>
+    </footer>
+  </main>
+  <script>window.addEventListener("load", () => setTimeout(() => window.print(), 250));</script>
+</body>
+</html>`;
+  const reportWindow = window.open("", "_blank");
+  if (!reportWindow) throw new Error("Trình duyệt đang chặn cửa sổ in báo cáo.");
+  reportWindow.document.open();
+  reportWindow.document.write(html);
+  reportWindow.document.close();
 }
