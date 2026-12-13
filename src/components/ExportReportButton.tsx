@@ -26,8 +26,9 @@ export function ExportReportButton({ onExport }: { onExport: (format: ExportForm
       await onExport(fmt, range);
       toast.success(fmt === "pdf" ? "Đã xuất báo cáo PDF" : "Đã xuất báo cáo Excel");
       setOpen(false);
-    } catch {
-      toast.error("Không xuất được báo cáo. Vui lòng thử lại.");
+    } catch (err) {
+      console.error("Export report failed:", err);
+      toast.error(`Không xuất được báo cáo. Vui lòng thử lại.${err instanceof Error ? ` ${err.message}` : ""}`);
     } finally {
       setBusy(false);
     }

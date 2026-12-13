@@ -36,9 +36,10 @@ function setTextColor(doc: PdfDoc, color: PdfColor) {
 }
 
 function fitText(doc: PdfDoc, text: string, maxWidth: number, baseSize: number, minSize = 5.2) {
+  const safeText = String(text ?? "");
   let size = baseSize;
   doc.setFontSize(size);
-  while (size > minSize && doc.getTextWidth(text) > maxWidth) {
+  while (size > minSize && doc.getTextWidth(safeText) > maxWidth) {
     size = Math.max(minSize, size - 0.25);
     doc.setFontSize(size);
   }
@@ -56,15 +57,16 @@ function drawFittedText(
   minSize = 5.2,
   singleLine = false,
 ) {
-  fitText(doc, text, maxWidth, fontSize, minSize);
+  const safeText = String(text ?? "");
+  fitText(doc, safeText, maxWidth, fontSize, minSize);
   if (!singleLine) {
-    doc.text(text, x, y, { align, maxWidth });
+    doc.text(safeText, x, y, { align, maxWidth });
     return;
   }
 
-  let fitted = text;
+  let fitted = safeText;
   if (doc.getTextWidth(fitted) > maxWidth) {
-    const characters = Array.from(text.trimEnd());
+    const characters = Array.from(safeText.trimEnd());
     while (characters.length > 0 && doc.getTextWidth(`${characters.join("")}…`) > maxWidth) {
       characters.pop();
     }
@@ -226,20 +228,10 @@ function drawStackedBar(doc: PdfDoc, x: number, y: number, width: number, height
   let cursor = x;
   let drawnWidth = 0;
   segments.forEach((segment, index) => {
-    const segmentWidth = index === segments.length - 1 ? width - drawnWidth : width * segment.value / total;
-    const radius = Math.min(height / 2, segmentWidth / 2);
+    const segmentWidth = Math.max(0, index === segments.length - 1 ? width - drawnWidth : width * segment.value / total);
+    if (segmentWidth <= 0) return;
     doc.setFillColor(...segment.color);
-    if (segments.length === 1) {
-      doc.roundedRect(cursor, y, segmentWidth, height, radius, radius, "F");
-    } else if (index === 0) {
-      doc.roundedRect(cursor, y, segmentWidth, height, radius, radius, "F");
-      doc.rect(cursor + radius, y, Math.max(0, segmentWidth - radius), height, "F");
-    } else if (index === segments.length - 1) {
-      doc.roundedRect(cursor, y, segmentWidth, height, radius, radius, "F");
-      doc.rect(cursor, y, Math.max(0, segmentWidth - radius), height, "F");
-    } else {
-      doc.rect(cursor, y, segmentWidth, height, "F");
-    }
+    doc.rect(cursor, y, segmentWidth, height, "F");
     cursor += segmentWidth;
     drawnWidth += segmentWidth;
   });
@@ -252,12 +244,19 @@ async function makePdf() {
   const { jsPDF } = await import("jspdf");
   const { autoTable } = await import("jspdf-autotable");
   const doc = new jsPDF({ orientation: "portrait", unit: "mm", format: "a4" });
-  doc.setLanguage("vi-VN");
   doc.addFileToVFS("Roboto-Regular.ttf", ROBOTO_REGULAR_B64);
   doc.addFileToVFS("Roboto-Bold.ttf", ROBOTO_BOLD_B64);
   doc.addFont("Roboto-Regular.ttf", "Roboto", "normal");
   doc.addFont("Roboto-Bold.ttf", "Roboto", "bold");
   return { doc, autoTable };
+}
+
+function drawVerticalTicks(doc: PdfDoc, x: number, startY: number, endY: number, tickLength: number, gap: number) {
+  const safeTickLength = Math.max(0.1, tickLength);
+  const safeGap = Math.max(0, gap);
+  for (let tickY = startY; tickY < endY; tickY += safeTickLength + safeGap) {
+    doc.line(x, tickY, x, Math.min(endY, tickY + safeTickLength));
+  }
 }
 
 function percentLabel(value: number) {
@@ -275,9 +274,7 @@ function drawSalesEmployeeChart(
   chartFrame(doc, x, y, width, height, "Hiệu suất & Mục tiêu KPI theo Nhân viên");
   drawLegendItem(doc, x + 3, y + 14.2, PDF.ink, "DT thuần NV", 34);
   doc.setDrawColor(...PDF.orange);
-  doc.setLineDashPattern([0.8, 0.8], 0);
-  doc.line(x + 43, y + 11.6, x + 43, y + 14.6);
-  doc.setLineDashPattern([], 0);
+  drawVerticalTicks(doc, x + 43, y + 11.6, y + 14.6, 0.8, 0.8);
   doc.setFont("Roboto", "normal");
   doc.setFontSize(5.7);
   setTextColor(doc, PDF.slate);
@@ -317,9 +314,7 @@ function drawSalesEmployeeChart(
       const markerX = plotX + Math.min(plotWidth, employee.target / maxValue * plotWidth);
       doc.setDrawColor(...PDF.orange);
       doc.setLineWidth(0.35);
-      doc.setLineDashPattern([0.65, 0.55], 0);
-      doc.line(markerX, rowY + 0.15, markerX, rowY + rowHeight - 0.15);
-      doc.setLineDashPattern([], 0);
+      drawVerticalTicks(doc, markerX, rowY + 0.15, rowY + rowHeight - 0.15, 0.65, 0.55);
     }
     doc.setFont("Roboto", "bold");
     setTextColor(doc, employee.target > 0 && employee.pct >= 100 ? PDF.green : employee.target > 0 ? PDF.ink : PDF.muted);
@@ -810,7 +805,7 @@ export async function exportDebtReport(format: ExportFormat, d: DebtReportData) 
     topCustomers,
   );
 
-  const body: string[][] = [];
+  const body: (string | { content: string; colSpan: number })[][] = [];
   const rowMetadata: { kind: "detail" | "subtotal" | "grand-total"; amounts: [number, number, number, number] }[] = [];
   d.groups.forEach((group) => {
     const groupTotals = group.rows.reduce(
@@ -831,8 +826,7 @@ export async function exportDebtReport(format: ExportFormat, d: DebtReportData) 
     });
     const groupTotal = groupTotals.fresh + groupTotals.soon + groupTotals.overdue;
     body.push([
-      "Cộng — " + group.employee,
-      "",
+      { content: "Cộng — " + group.employee, colSpan: 2 },
       formatVND(groupTotals.fresh),
       formatVND(groupTotals.soon),
       formatVND(groupTotals.overdue),
@@ -841,8 +835,7 @@ export async function exportDebtReport(format: ExportFormat, d: DebtReportData) 
     rowMetadata.push({ kind: "subtotal", amounts: [groupTotals.fresh, groupTotals.soon, groupTotals.overdue, groupTotal] });
   });
   body.push([
-    "TỔNG CỘNG",
-    "",
+    { content: "TỔNG CỘNG", colSpan: 2 },
     formatVND(totals.fresh),
     formatVND(totals.soon),
     formatVND(totals.overdue),
@@ -890,7 +883,6 @@ export async function exportDebtReport(format: ExportFormat, d: DebtReportData) 
         data.cell.styles.fillColor = metadata.kind === "grand-total" ? [241, 245, 249] : [248, 250, 252];
         data.cell.styles.fontStyle = "bold";
         if (data.column.index === 0) {
-          data.cell.colSpan = 2;
           data.cell.styles.halign = "left";
         }
       }
