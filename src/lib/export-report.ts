@@ -513,18 +513,18 @@ export async function exportSalesReport(format: ExportFormat, d: SalesReportData
     String(employee.count),
     formatVND(employee.sales),
     employee.target > 0 ? formatVND(employee.target) : "—",
-    employee.target > 0 ? percent(employee.pct) : "—",
+    employee.target > 0 ? percentLabel(employee.pct) : "—",
   ]);
   const totalExcelRows: string[][] = [[
     "Tổng DT thuần Nhân viên",
     String(employeeCount),
     formatVND(employeeNet),
     formatVND(employeeTarget),
-    employeeTarget > 0 ? percent(employeeNet / employeeTarget * 100) : "—",
+    employeeTarget > 0 ? percentLabel(employeeNet / employeeTarget * 100) : "—",
   ]];
   if (hasDirectCompanyNet) {
     totalExcelRows.push(["DT thuần trực tiếp Công ty", "—", formatVND(directCompanyNet), "—", "—"]);
-    totalExcelRows.push(["TỔNG DT THUẦN CÔNG TY", String(d.count), formatVND(d.net), d.target > 0 ? formatVND(d.target) : "—", d.target > 0 ? percent(d.pct) : "—"]);
+    totalExcelRows.push(["TỔNG DT THUẦN CÔNG TY", String(d.count), formatVND(d.net), d.target > 0 ? formatVND(d.target) : "—", d.target > 0 ? percentLabel(d.pct) : "—"]);
   }
   const base = `Bao-cao-doanh-so-${stamp()}`;
   if (format === "xlsx") {
@@ -537,7 +537,7 @@ export async function exportSalesReport(format: ExportFormat, d: SalesReportData
       ["DT thuần Công ty", formatVND(d.net)],
       ["Tổng doanh số gốc", formatVND(d.gross)],
       ["Số phiếu doanh số", String(d.count)],
-      ["Hoàn thành KPI", d.target > 0 ? `${percent(d.pct)} (${d.pct >= 100 ? "Đạt KPI" : "Chưa đạt"}) · Mục tiêu ${formatVND(d.target)}` : "— · Chưa đặt KPI"],
+      ["Hoàn thành KPI", d.target > 0 ? `${percentLabel(d.pct)} (${d.pct >= 100 ? "Đạt KPI" : "Chưa đạt"}) · Mục tiêu ${formatVND(d.target)}` : "— · Chưa đặt KPI"],
       [],
       ["CHI TIẾT DOANH SỐ THEO NHÂN VIÊN"],
       employeeHead,
