@@ -61,6 +61,7 @@ function mockSession(role: "admin" | "manager" | "staff", records: SalesRecord[]
     listEmployees: employeeList,
     listScope: employeeList,
     listFiltered: records,
+    listAllInPeriod: records,
     employees: employeeList,
     empMap: new Map(employeeList.map((item) => [item.id, item])),
     today: new Date("2026-10-31T00:00:00Z"),
@@ -112,7 +113,7 @@ describe("Phiếu doanh số: mọi vai trò xem được phiếu, chỉ Admin s
     expect(within(dialog).getByRole("button", { name: "Xóa" })).toBeEnabled();
   });
 
-  it("sorts vouchers ascending by default and toggles every sortable column", () => {
+  it("defaults to latest date and toggles every sortable column", () => {
     const employeeB = { ...employee, id: "e2", full_name: "Nhân viên B" };
     const p002 = { ...record, id: "r2", voucher_no: "P002", customer: "Khách B", gross: 200, record_date: "2026-10-29" };
     const p010 = { ...record, id: "r10", voucher_no: "P010", employee_id: "e2", customer: "Khách A", gross: 100, record_date: "2026-10-30" };
@@ -120,11 +121,11 @@ describe("Phiếu doanh số: mọi vai trò xem được phiếu, chỉ Admin s
     renderPage();
     const voucherOrder = () => screen.getAllByRole("button", { name: /^Xem phiếu / }).map((button) => button.textContent);
 
-    expect(voucherOrder()).toEqual(["P002", "P010"]);
-    fireEvent.click(screen.getByRole("button", { name: "Số phiếu" }));
     expect(voucherOrder()).toEqual(["P010", "P002"]);
     fireEvent.click(screen.getByRole("button", { name: "Số phiếu" }));
     expect(voucherOrder()).toEqual(["P002", "P010"]);
+    fireEvent.click(screen.getByRole("button", { name: "Số phiếu" }));
+    expect(voucherOrder()).toEqual(["P010", "P002"]);
     const cases = [
       { header: "Ngày", ascending: ["P002", "P010"], descending: ["P010", "P002"] },
       { header: "Nhân viên", ascending: ["P002", "P010"], descending: ["P010", "P002"] },
@@ -143,7 +144,7 @@ describe("Phiếu doanh số: mọi vai trò xem được phiếu, chỉ Admin s
     mockSession("manager");
     const data = vi.mocked(useFilteredRecords).mock.results.at(-1)?.value;
     const r = { ...record, gross: 100_000_000, discount: 5_000_000, accessories: 3_000_000, vat: 8_000_000, kts_commission: 2_000_000, project_cost: 4_000_000, nature: "cong_ty" };
-    vi.mocked(useFilteredRecords).mockReturnValue({ ...data, filtered: [r], listFiltered: [r] });
+    vi.mocked(useFilteredRecords).mockReturnValue({ ...data, filtered: [r], listFiltered: [r], listAllInPeriod: [r] });
     renderPage();
     const row = screen.getByRole("button", { name: "Xem phiếu P001" }).closest("tr");
     if (!row) throw new Error("Voucher row missing");

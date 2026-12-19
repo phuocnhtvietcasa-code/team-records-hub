@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { canWriteEmployeeRecord, companyNet, comparePeriods, deltaPct, costBreakdown, debtAmount, formCompanyNet, formEmployeeNet, kpiStatus, readableEmployees, recordScopeEmployees, selectedEmployees, canWriteRecords, companyRevenue, daysOwed, debtWarning, formatMoneyInput, monthlyKpi, netBeforeAllocation, netRevenue, outstanding, parseMoneyInput, periodKpi, remainingDebt } from "./finance";
+import { canWriteEmployeeRecord, companyNet, comparePeriods, deltaPct, costBreakdown, debtAmount, formCompanyNet, formEmployeeNet, kpiStatus, readableEmployees, recordScopeEmployees, selectedEmployees, canWriteRecords, companyRevenue, daysOwed, debtWarning, formatMoneyInput, monthlyKpi, netBeforeAllocation, netRevenue, normalizeDebtStatus, outstanding, parseMoneyInput, periodKpi, positiveRemainingDebtRecords, remainingDebt, sumRemainingDebt } from "./finance";
 
 const base = {
   gross: 100_000_000,
@@ -95,19 +95,65 @@ describe("finance rules", () => {
   it("remaining debt = debt - deposit - user-entered payment", () => {
     expect(remainingDebt({ ...base, payment_amount: 10_000_000 })).toBe(63_000_000);
   });
-  it("fully paid overrides remaining debt to zero", () => {
-    expect(remainingDebt({ ...base, payment_amount: 10_000_000, debt_status: "thanh_toan_du" })).toBe(0);
+  it("keeps remaining debt signed regardless of the paid status label", () => {
+    expect(remainingDebt({ ...base, payment_amount: 10_000_000, debt_status: "thanh_toan_du" })).toBe(63_000_000);
   });
   it("remaining debt preserves negative differences and defaults missing payments to zero", () => {
     expect(remainingDebt({ ...base, payment_amount: 110_000_000 })).toBe(-37_000_000);
     expect(remainingDebt(base)).toBe(73_000_000);
   });
+  it("uses the signed balance for real overpayments regardless of status", () => {
+    const overpaid = { ...base, gross: 10, discount: 0, vat: 0, deposit: 4, payment_amount: 8 };
+    expect(remainingDebt({ ...overpaid, debt_status: "thanh_toan_1_phan" })).toBe(-2);
+    expect(remainingDebt({ ...overpaid, debt_status: "thua_tien" })).toBe(-2);
+  });
+  it("returns zero when deposits and payments exactly equal debt", () => {
+    expect(remainingDebt({ ...base, gross: 10, discount: 0, vat: 0, deposit: 4, payment_amount: 6, debt_status: "thanh_toan_du" })).toBe(0);
+  });
+  it("does not turn an unpaid balance negative from the thua-tien label alone", () => {
+    expect(remainingDebt({ ...base, gross: 10, discount: 0, vat: 0, deposit: 2, payment_amount: 3, debt_status: "thua_tien" })).toBe(5);
+  });
+  it("derives debt status only from the signed balance", () => {
+    const amounts = { ...base, gross: 10, discount: 0, vat: 0, deposit: 4, payment_amount: 8 };
+    expect(normalizeDebtStatus({ ...amounts, debt_status: "thanh_toan_1_phan" })).toBe("thua_tien");
+    expect(normalizeDebtStatus({ ...amounts, payment_amount: 6, debt_status: "chua_thanh_toan" })).toBe("thanh_toan_du");
+    expect(normalizeDebtStatus({ ...amounts, payment_amount: 3, debt_status: "thua_tien" })).toBe("thanh_toan_1_phan");
+    expect(normalizeDebtStatus({ ...amounts, gross: 0, discount: 0, vat: 0, deposit: 0, payment_amount: 0, debt_status: "chua_thanh_toan" })).toBe("chua_thanh_toan");
+  });
+  it("sums mixed and multiple real overpayments, including net-negative groups", () => {
+    const rows = [
+      { ...base, gross: 50, discount: 0, vat: 0, deposit: 0, payment_amount: 0 },
+      { ...base, gross: 10, discount: 0, vat: 0, deposit: 4, payment_amount: 8 },
+      { ...base, gross: 15, discount: 0, vat: 0, deposit: 5, payment_amount: 15 },
+    ];
+    expect(rows.map(remainingDebt)).toEqual([50, -2, -5]);
+    expect(sumRemainingDebt(rows)).toBe(43);
+    expect(sumRemainingDebt(rows.slice(1))).toBe(-7);
+  });
+  it("excludes zero and negative balances from unpaid rows", () => {
+    const positive = { ...base, gross: 10, discount: 0, vat: 0, deposit: 0, payment_amount: 0 };
+    const zero = { ...positive, payment_amount: 10, debt_status: "thanh_toan_du" };
+    const negative = { ...positive, payment_amount: 12, debt_status: "thua_tien" };
+    expect(positiveRemainingDebtRecords([positive, zero, negative])).toEqual([positive]);
+  });
   it("existing dashboard outstanding calculation stays unchanged", () => {
     expect(outstanding(base)).toBe(70_000_000);
   });
   it("fully paid has no outstanding and no days owed", () => {
-    const r = { ...base, debt_status: "thanh_toan_du", record_date: "2026-10-01" };
+    const r = { ...base, payment_amount: 73_000_000, debt_status: "thanh_toan_du", record_date: "2026-10-01" };
     expect(outstanding(r)).toBe(0);
+    expect(daysOwed(r, today)).toBeNull();
+  });
+  it("keeps a real overpayment safe and outside debt aging", () => {
+    const r = { ...base, payment_amount: 80_000_000, due_date: "2026-10-20", record_date: "2026-10-01", debt_status: "thanh_toan_1_phan" };
+    expect(r.deposit).toBeLessThan(r.gross);
+    expect(debtWarning(r, today)).toBe("safe");
+    expect(daysOwed(r, today)).toBeNull();
+  });
+  it("keeps an exactly paid balance safe and outside debt aging", () => {
+    const r = { ...base, payment_amount: 73_000_000, due_date: "2026-10-20", record_date: "2026-10-01", debt_status: "chua_thanh_toan" };
+    expect(r.deposit).toBeLessThan(r.gross);
+    expect(debtWarning(r, today)).toBe("safe");
     expect(daysOwed(r, today)).toBeNull();
   });
   it("overdue when due date passed", () => {

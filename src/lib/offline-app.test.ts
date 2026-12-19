@@ -33,8 +33,23 @@ describe("buildOfflineAppHtml", () => {
 
   it("uses the shared no-VAT revenue formula for the offline edition", () => {
     const start = html.indexOf("var calculateNetRevenue=");
-    const end = html.indexOf("function isFullyPaid", start);
+    const end = html.indexOf("function debtAmount", start);
     const calculate = new Function(`${html.slice(start, end)}; return calculateNetRevenue;`)();
     expect(calculate({ gross: "100000000", discount: "5000000", accessories: null, vat: "8000000", nature: "cong_ty" })).toEqual({ net: 95_000_000, employee: 47_500_000, company: 47_500_000 });
+  });
+
+  it("keeps offline balances signed and derives statuses from actual amounts", () => {
+    const start = html.indexOf("function debtAmount");
+    const end = html.indexOf("var COST_FIELDS", start);
+    const debt = new Function(`${html.slice(start, end)}; return { remainingDebt, normalizedDebtStatus };`)();
+    const overpaid = { gross: 100, discount: 0, vat: 0, deposit: 40, payment_amount: 70, debt_status: "thanh_toan_1_phan" };
+    expect(debt.remainingDebt(overpaid)).toBe(-10);
+    expect(debt.normalizedDebtStatus(overpaid)).toBe("thua_tien");
+    expect(debt.remainingDebt({ ...overpaid, deposit: 10, payment_amount: 20, debt_status: "thua_tien" })).toBe(70);
+    expect(debt.normalizedDebtStatus({ ...overpaid, deposit: 10, payment_amount: 20, debt_status: "thua_tien" })).toBe("thanh_toan_1_phan");
+    expect(debt.remainingDebt({ ...overpaid, deposit: 0, payment_amount: 0, debt_status: "thanh_toan_du" })).toBe(100);
+    expect(debt.normalizedDebtStatus({ ...overpaid, gross: 0, deposit: 0, payment_amount: 0, debt_status: "chua_thanh_toan" })).toBe("chua_thanh_toan");
+    const money = new Function(`${html.slice(html.indexOf("function m(n)"), html.indexOf("function dt", html.indexOf("function m(n)")))}; return m;`)();
+    expect(money(-1000)).toContain("-");
   });
 });

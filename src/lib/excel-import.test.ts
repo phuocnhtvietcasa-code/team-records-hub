@@ -47,6 +47,16 @@ describe("Excel sales import", () => {
     const blank = [...valid]; blank[14] = "";
     expect(parseSalesWorkbook(workbook([headers, blank]), employees)[0]?.payment_amount).toBe(0);
   });
+  it("derives paid and overpaid statuses from the imported signed balance", () => {
+    const exact = [...valid]; exact[13] = 30000000; exact[14] = 72000000; exact[15] = "Thừa tiền";
+    const overpaid = [...valid]; overpaid[13] = 30000000; overpaid[14] = 73000000; overpaid[15] = "Cọc 30%";
+    const mislabeled = [...valid]; mislabeled[13] = 0; mislabeled[14] = 0; mislabeled[15] = "Thừa tiền";
+    const rows = [exact, overpaid, mislabeled].map((row, index) => { row[0] = String(index + 1); return row; });
+    const [paid, extra, unpaid] = parseSalesWorkbook(workbook([headers, ...rows]), employees);
+    expect(paid?.debt_status).toBe("thanh_toan_du");
+    expect(extra?.debt_status).toBe("thua_tien");
+    expect(unpaid?.debt_status).toBe("chua_thanh_toan");
+  });
   it("accepts reordered headers, Excel dates and formatted VND", () => {
     const row = [...valid]; row[1] = 46322; row[5] = "100.000.000 đ";
     const records = parseSalesWorkbook(workbook([[...headers].reverse(), row.reverse()]), employees);

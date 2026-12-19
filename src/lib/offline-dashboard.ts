@@ -1,5 +1,5 @@
 import type { Employee, SalesRecord } from "./data";
-import { collected, costBreakdown, netBeforeAllocation, netRevenue, outstanding, DEBT_STATUS_LABELS, type DebtStatus } from "./finance";
+import { costBreakdown, debtAmount, netBeforeAllocation, netRevenue, remainingDebt, DEBT_STATUS_LABELS, type DebtStatus } from "./finance";
 
 /** Build the read-only snapshot shown by the offline dashboard file. */
 export function buildSnapshot(employees: Employee[], records: SalesRecord[], exportedAt: string) {
@@ -8,14 +8,14 @@ export function buildSnapshot(employees: Employee[], records: SalesRecord[], exp
   const costs = costBreakdown(records);
   const byEmployee = employees.map((e) => {
     const rs = records.filter((r) => r.employee_id === e.id);
-    return { name: e.full_name, code: e.code, team: e.team, count: rs.length, gross: rs.reduce((s, r) => s + r.gross, 0), net: rs.reduce((s, r) => s + netRevenue(r), 0), outstanding: rs.reduce((s, r) => s + outstanding(r), 0) };
+    return { name: e.full_name, code: e.code, team: e.team, count: rs.length, gross: rs.reduce((s, r) => s + r.gross, 0), net: rs.reduce((s, r) => s + netRevenue(r), 0), outstanding: rs.reduce((netDebt, r) => netDebt + remainingDebt(r), 0) };
   });
   return {
     exportedAt,
-    metrics: { count: records.length, gross: sum((r) => r.gross), net: sum(netBeforeAllocation), collected: sum(collected), outstanding: sum(outstanding) },
+    metrics: { count: records.length, gross: sum((r) => r.gross), net: sum(netBeforeAllocation), collected: sum((r) => debtAmount(r) - remainingDebt(r)), outstanding: sum(remainingDebt) },
     costs: costs.items.map(({ label, amount, pct }) => ({ label, amount, pct })),
     byEmployee,
-    records: records.map((r) => ({ date: r.record_date, voucher: r.voucher_no, employee: emp.get(r.employee_id)?.full_name ?? "", customer: r.customer, project: r.project, gross: r.gross, net: netBeforeAllocation(r), outstanding: outstanding(r), status: DEBT_STATUS_LABELS[r.debt_status as DebtStatus] ?? r.debt_status, due: r.due_date })),
+    records: records.map((r) => ({ date: r.record_date, voucher: r.voucher_no, employee: emp.get(r.employee_id)?.full_name ?? "", customer: r.customer, project: r.project, gross: r.gross, net: netBeforeAllocation(r), outstanding: remainingDebt(r), status: DEBT_STATUS_LABELS[r.debt_status as DebtStatus] ?? r.debt_status, due: r.due_date })),
   };
 }
 

@@ -158,9 +158,28 @@ export function debtAmount(r: Pick<RecordAmounts, "gross" | "discount" | "vat">)
   return r.gross - r.discount + r.vat;
 }
 
-/** Công nợ còn lại = Công nợ − Tiền cọc − Số tiền thanh toán; thanh toán đủ luôn bằng 0. */
+/** Signed balance = debt amount − deposit − payment; negative means overpaid and zero means exactly paid. */
 export function remainingDebt(r: Pick<RecordAmounts, "gross" | "discount" | "vat" | "deposit" | "payment_amount" | "debt_status">): number {
-  return r.debt_status === "thanh_toan_du" ? 0 : debtAmount(r) - r.deposit - (r.payment_amount ?? 0);
+  return debtAmount(r) - r.deposit - (r.payment_amount ?? 0);
+}
+
+export function normalizeDebtStatus(r: Pick<RecordAmounts, "gross" | "discount" | "vat" | "deposit" | "payment_amount" | "debt_status">): DebtStatus {
+  const remaining = debtAmount(r) - r.deposit - (r.payment_amount ?? 0);
+  if (debtAmount(r) === 0 && r.deposit === 0 && (r.payment_amount ?? 0) === 0) return "chua_thanh_toan";
+  if (remaining < 0) return "thua_tien";
+  if (remaining === 0) return "thanh_toan_du";
+  if (r.debt_status === "thua_tien" || r.debt_status === "thanh_toan_du") {
+    return r.deposit + (r.payment_amount ?? 0) > 0 ? "thanh_toan_1_phan" : "chua_thanh_toan";
+  }
+  return r.debt_status as DebtStatus;
+}
+
+export function sumRemainingDebt(records: readonly Pick<RecordAmounts, "gross" | "discount" | "vat" | "deposit" | "payment_amount" | "debt_status">[]): number {
+  return records.reduce((netDebt, r) => netDebt + remainingDebt(r), 0);
+}
+
+export function positiveRemainingDebtRecords<T extends Pick<RecordAmounts, "gross" | "discount" | "vat" | "deposit" | "payment_amount" | "debt_status">>(records: readonly T[]): T[] {
+  return records.filter((r) => remainingDebt(r) > 0);
 }
 
 export function grossPercentage(amount: number, gross: number): number {
@@ -168,7 +187,7 @@ export function grossPercentage(amount: number, gross: number): number {
 }
 
 export function isFullyPaid(r: Pick<RecordAmounts, "debt_status">): boolean {
-  return r.debt_status === "thanh_toan_du" || r.debt_status === "thua_tien";
+  return r.debt_status === "thanh_toan_du";
 }
 
 /** Số tiền còn phải thu thực tế (không âm, 0 nếu đã thanh toán đủ). Giữ nguyên công thức gốc, tách biệt khỏi Công nợ còn lại của form. */
@@ -201,10 +220,10 @@ export type Warning = "overdue" | "soon" | "safe";
 
 /** Quá hạn nếu hạn < hôm nay; sắp đến hạn nếu còn ≤ 7 ngày; an toàn nếu đã thu hoặc còn xa. */
 export function debtWarning(
-  r: Pick<RecordAmounts, "gross" | "deposit" | "debt_status"> & { due_date: string },
+  r: Pick<RecordAmounts, "gross" | "discount" | "vat" | "deposit" | "payment_amount" | "debt_status"> & { due_date: string },
   today: Date,
 ): Warning {
-  if (outstanding(r) <= 0) return "safe";
+  if (remainingDebt(r) <= 0) return "safe";
   const left = daysBetween(today, parseDate(r.due_date));
   if (left < 0) return "overdue";
   if (left < 7) return "soon";
@@ -213,10 +232,10 @@ export function debtWarning(
 
 /** Số ngày nợ tính từ ngày lập phiếu; null khi đã thanh toán đủ. */
 export function daysOwed(
-  r: Pick<RecordAmounts, "gross" | "deposit" | "debt_status"> & { record_date: string },
+  r: Pick<RecordAmounts, "gross" | "discount" | "vat" | "deposit" | "payment_amount" | "debt_status"> & { record_date: string },
   today: Date,
 ): number | null {
-  if (outstanding(r) <= 0) return null;
+  if (remainingDebt(r) <= 0) return null;
   return Math.max(daysBetween(parseDate(r.record_date), today), 0);
 }
 

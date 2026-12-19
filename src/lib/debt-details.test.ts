@@ -22,12 +22,23 @@ describe("debt detail rules", () => {
     expect(grossPercentage(30_000_000, 0)).toBe(0);
   });
   it("lists active deposits, incomplete payments and entered or full payments", () => {
-    const paid = { ...record, id: "paid", debt_status: "thanh_toan_du" };
+    const paid = { ...record, id: "paid", payment_amount: 70_000_000, debt_status: "thanh_toan_du" };
     const unpaid = { ...record, id: "unpaid", deposit: 0, payment_amount: 0, debt_status: "chua_thanh_toan" };
     const lists = debtDetailLists([record, paid, unpaid]);
     expect(lists.deposit.map((r) => r.id)).toEqual(["deposit"]);
     expect(lists.unpaid.map((r) => r.id)).toEqual(["deposit", "unpaid"]);
     expect(lists.paid.map((r) => r.id)).toEqual(["deposit", "paid"]);
     expect(lists.paid[0]?.payment_amount).toBe(10_000_000);
+  });
+  it("keeps overpaid rows separate from positive and zero unpaid rows", () => {
+    const overpaid = { ...record, gross: 10, deposit: 0, payment_amount: 15, debt_status: "thua_tien" };
+    const unpaid = { ...record, gross: 20, deposit: 0, payment_amount: 0, debt_status: "chua_thanh_toan" };
+    const mislabeledPositive = { ...record, gross: 20, deposit: 0, payment_amount: 0, debt_status: "thua_tien" };
+    const paid = { ...record, gross: 20, deposit: 0, payment_amount: 20, debt_status: "thanh_toan_du" };
+    const zero = { ...record, gross: 0, deposit: 0, payment_amount: 0, debt_status: "chua_thanh_toan" };
+    const lists = debtDetailLists([overpaid, unpaid, mislabeledPositive, paid, zero]);
+    expect(lists.unpaid).toEqual([unpaid, mislabeledPositive]);
+    expect(lists.overpaid).toEqual([overpaid]);
+    expect(lists.paid).toEqual([paid, zero]);
   });
 });

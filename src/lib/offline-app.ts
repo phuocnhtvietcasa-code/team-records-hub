@@ -77,9 +77,10 @@ function netBefore(r){return calculateNetRevenue(r).net}
 function netRevenue(r){return calculateNetRevenue(r).employee}
 function companyRevenue(r){return calculateNetRevenue(r).company}
 var formEmployeeNet=netRevenue,formCompanyNet=companyRevenue;
-function isFullyPaid(r){return r.debt_status==="thanh_toan_du"||r.debt_status==="thua_tien"}
-function outstanding(r){return isFullyPaid(r)?0:Math.max(r.gross-r.deposit,0)}
-function collected(r){return r.gross-outstanding(r)}
+function debtAmount(r){return r.gross-r.discount+r.vat}
+function remainingDebt(r){return debtAmount(r)-r.deposit-(r.payment_amount||0)}
+function normalizedDebtStatus(r){var left=remainingDebt(r);if(debtAmount(r)===0&&r.deposit===0&&(r.payment_amount||0)===0)return"chua_thanh_toan";if(left<0)return"thua_tien";if(left===0)return"thanh_toan_du";if(r.debt_status==="thua_tien"||r.debt_status==="thanh_toan_du")return r.deposit+(r.payment_amount||0)>0?"thanh_toan_1_phan":"chua_thanh_toan";return r.debt_status}
+function collected(r){return debtAmount(r)-remainingDebt(r)}
 var COST_FIELDS=[["discount","Chiết khấu bán hàng"],["accessories","Tiền phụ kiện/dịch vụ"],["vat","Thuế GTGT"],["kts_commission","Hoa hồng KTS"],["project_cost","Chi phí công trình"]];
 function costBreakdown(rs){var g=rs.reduce(function(s,r){return s+r.gross},0);return{gross:g,items:COST_FIELDS.map(function(f){var a=rs.reduce(function(s,r){return s+r[f[0]]},0);return{key:f[0],label:f[1],amount:a,pct:g>0?a/g*100:0}})}}
 var DAY=86400000;
@@ -131,7 +132,7 @@ function filterBar(){
 }
 function vDoanhSo(){
   var rs=periodRecords();
-  var gross=rs.reduce(function(s,r){return s+r.gross},0),net=rs.reduce(function(s,r){return s+netBefore(r)},0),col=rs.reduce(function(s,r){return s+collected(r)},0),out=rs.reduce(function(s,r){return s+outstanding(r)},0);
+  var gross=rs.reduce(function(s,r){return s+r.gross},0),net=rs.reduce(function(s,r){return s+netBefore(r)},0),col=rs.reduce(function(s,r){return s+collected(r)},0),out=rs.reduce(function(netDebt,r){return netDebt+remainingDebt(r)},0);
   var cb=costBreakdown(rs);
   var h='<div class="hero"><h1>Dashboard Doanh số</h1><div class="muted">Bản offline · chỉnh sửa lưu ngay trên máy</div><div class="muted" style="margin-top:14px">Tổng doanh số</div><div class="big">'+m(gross)+'</div><span class="badge">'+rs.length+' phiếu</span></div>';
   h+=filterBar();
@@ -150,18 +151,20 @@ function vDoanhSo(){
 }
 function vCongNo(){
   var rs=periodRecords();
-  var out=rs.filter(function(r){return outstanding(r)>0});
-  var totOut=out.reduce(function(s,r){return s+outstanding(r)},0),col=rs.reduce(function(s,r){return s+collected(r)},0);
+  var out=rs.filter(function(r){return remainingDebt(r)>0});
+  var totOut=rs.reduce(function(netDebt,r){return netDebt+remainingDebt(r)},0),col=rs.reduce(function(s,r){return s+collected(r)},0);
+  var overpaid=rs.filter(function(r){return remainingDebt(r)<0}),overpaidTotal=overpaid.reduce(function(total,r){return total+remainingDebt(r)},0);
   var today=new Date(),overdue=0,soon=0,buckets=[0,0,0];
-  out.forEach(function(r){var left=daysBetween(today,parseDate(r.due_date));if(left<0)overdue+=outstanding(r);else if(left<7)soon+=outstanding(r);var d=Math.max(daysBetween(parseDate(r.record_date),today),0);buckets[d<=30?0:d<=60?1:2]+=outstanding(r)});
+  out.forEach(function(r){var left=daysBetween(today,parseDate(r.due_date));if(left<0)overdue+=remainingDebt(r);else if(left<7)soon+=remainingDebt(r);var d=Math.max(daysBetween(parseDate(r.record_date),today),0);buckets[d<=30?0:d<=60?1:2]+=remainingDebt(r)});
   var h='<div class="hero"><h1>Dashboard Công nợ</h1><div class="muted">Bản offline</div><div class="muted" style="margin-top:14px">Tổng còn phải thu</div><div class="big">'+m(totOut)+'</div><span class="badge">'+out.length+' phiếu còn nợ</span></div>';
   h+=filterBar();
   h+='<div class="grid">'
     +[["Đã thu",m(col),""],["Quá hạn",m(overdue),"warn-o"],["Sắp đến hạn (7 ngày)",m(soon),"warn-s"]].map(function(c){return '<div class="card"><div class="muted" style="opacity:.6">'+c[0]+'</div><div class="v '+c[2]+'">'+c[1]+'</div></div>'}).join("")+"</div>";
+  if(overpaid.length)h+='<p class="muted" style="margin:-8px 0 18px">Điều chỉnh thừa tiền: '+m(overpaidTotal)+' ('+overpaid.length+' phiếu); bảng dưới chỉ liệt kê phiếu còn nợ.</p>';
   var bmx=Math.max.apply(null,buckets.concat([1]));
   h+='<div class="card" style="margin-bottom:20px"><h2>Tuổi nợ</h2>'+[["0–30 ngày","#2f9e6e"],["31–60 ngày","#e8a13a"],["> 60 ngày","#e0533d"]].map(function(b,i){return '<div class="row">'+b[0]+' <b>'+m(buckets[i])+'</b><div class="bar"><i style="width:'+Math.round(buckets[i]/bmx*100)+'%;background:'+b[1]+'"></i></div></div>'}).join("")+"</div>";
   h+='<div class="card tbl"><h2>Phiếu còn công nợ</h2><table><tr><th>Ngày</th><th>Số phiếu</th><th>Nhân viên</th><th>Khách hàng</th><th class="n">Doanh số</th><th class="n">Còn phải thu</th><th>Hạn</th><th>Tình trạng</th></tr>'
-    +out.sort(function(a,b){return a.due_date<b.due_date?-1:1}).map(function(r){var left=daysBetween(today,parseDate(r.due_date));var cls=left<0?"warn-o":left<7?"warn-s":"ok";var txt=left<0?"Quá hạn "+(-left)+" ngày":"Còn "+left+" ngày";return "<tr><td>"+dt(r.record_date)+"</td><td>"+esc(r.voucher_no)+"</td><td>"+esc(empName(r.employee_id))+"</td><td>"+esc(r.customer)+'</td><td class="n">'+m(r.gross)+'</td><td class="n">'+m(outstanding(r))+"</td><td>"+dt(r.due_date)+'</td><td class="'+cls+'">'+txt+"</td></tr>"}).join("")+"</table></div>";
+    +out.sort(function(a,b){return a.due_date<b.due_date?-1:1}).map(function(r){var left=daysBetween(today,parseDate(r.due_date));var cls=left<0?"warn-o":left<7?"warn-s":"ok";var txt=left<0?"Quá hạn "+(-left)+" ngày":"Còn "+left+" ngày";return "<tr><td>"+dt(r.record_date)+"</td><td>"+esc(r.voucher_no)+"</td><td>"+esc(empName(r.employee_id))+"</td><td>"+esc(r.customer)+'</td><td class="n">'+m(r.gross)+'</td><td class="n">'+m(remainingDebt(r))+"</td><td>"+dt(r.due_date)+'</td><td class="'+cls+'">'+txt+"</td></tr>"}).join("")+"</table></div>";
   return h;
 }
 function vPhieu(){
@@ -170,7 +173,7 @@ function vPhieu(){
     .sort(function(a,b){return a.record_date<b.record_date?1:-1});
   var h='<div class="toolbar"><input type="text" id="q" placeholder="Tìm khách hàng, công trình, số phiếu…" value="'+esc(search)+'"><button class="btn" data-act="new-rec">+ Thêm phiếu</button></div>';
   h+='<div class="card tbl"><h2>Phiếu doanh số ('+rs.length+')</h2><table><tr><th>Ngày</th><th>Số phiếu</th><th>Nhân viên</th><th>Khách hàng</th><th>Công trình</th><th class="n">Doanh số</th><th class="n">Thuần</th><th class="n">Còn nợ</th><th>Trạng thái</th><th></th></tr>'
-    +rs.map(function(r){return "<tr><td>"+dt(r.record_date)+"</td><td>"+esc(r.voucher_no)+"</td><td>"+esc(empName(r.employee_id))+"</td><td>"+esc(r.customer)+"</td><td>"+esc(r.project)+'</td><td class="n">'+m(r.gross)+'</td><td class="n">'+m(netBefore(r))+'</td><td class="n">'+m(outstanding(r))+"</td><td>"+esc(DEBT_LABELS[r.debt_status]||r.debt_status)+'</td><td><button class="btn sm ghost" data-edit-rec="'+r.id+'">Sửa</button> <button class="btn sm danger" data-del-rec="'+r.id+'">Xóa</button></td></tr>'}).join("")+"</table></div>";
+    +rs.map(function(r){return "<tr><td>"+dt(r.record_date)+"</td><td>"+esc(r.voucher_no)+"</td><td>"+esc(empName(r.employee_id))+"</td><td>"+esc(r.customer)+"</td><td>"+esc(r.project)+'</td><td class="n">'+m(r.gross)+'</td><td class="n">'+m(netBefore(r))+'</td><td class="n">'+m(remainingDebt(r))+"</td><td>"+esc(DEBT_LABELS[r.debt_status]||r.debt_status)+'</td><td><button class="btn sm ghost" data-edit-rec="'+r.id+'">Sửa</button> <button class="btn sm danger" data-del-rec="'+r.id+'">Xóa</button></td></tr>'}).join("")+"</table></div>";
   return h;
 }
 function vNhanVien(){
@@ -219,8 +222,9 @@ function recModal(){
 }
 function recCalc(){
   var el=document.getElementById("r-calc");if(!el)return;
-  var r={gross:moneyVal("r-gross"),discount:moneyVal("r-discount"),accessories:moneyVal("r-accessories"),vat:moneyVal("r-vat"),kts_commission:moneyVal("r-kts"),project_cost:moneyVal("r-cost"),nature:document.getElementById("r-nature").value,deposit:moneyVal("r-deposit"),debt_status:document.getElementById("r-status").value};
-  el.innerHTML="<div>DT thuần nhân viên<b>"+m(formEmployeeNet(r))+"</b></div><div>DT thuần công ty<b>"+m(formCompanyNet(r))+"</b></div><div>Công nợ<b>"+m(r.gross)+"</b></div><div>Công nợ còn lại<b>"+m(Math.max(r.gross-r.deposit,0))+"</b></div>";
+  var r={gross:moneyVal("r-gross"),discount:moneyVal("r-discount"),accessories:moneyVal("r-accessories"),vat:moneyVal("r-vat"),kts_commission:moneyVal("r-kts"),project_cost:moneyVal("r-cost"),nature:document.getElementById("r-nature").value,deposit:moneyVal("r-deposit"),payment_amount:document.getElementById("r-payment")?moneyVal("r-payment"):modal&&modal.r?modal.r.payment_amount||0:0,debt_status:document.getElementById("r-status").value};
+  r.debt_status=normalizedDebtStatus(r);document.getElementById("r-status").value=r.debt_status;
+  el.innerHTML="<div>DT thuần nhân viên<b>"+m(formEmployeeNet(r))+"</b></div><div>DT thuần công ty<b>"+m(formCompanyNet(r))+"</b></div><div>Công nợ<b>"+m(debtAmount(r))+"</b></div><div>Công nợ còn lại<b>"+m(remainingDebt(r))+"</b></div>";
 }
 function empModal(){
   var e=modal.e||{code:"",full_name:"",team:"",team_role:"member",department:"",position:"",monthly_target:0};
@@ -266,11 +270,12 @@ function bind(){
     if(confirm("Xóa nhân viên này?")){db.employees=db.employees.filter(function(e){return e.id!==id});db.kpiTargets=db.kpiTargets.filter(function(t){return t.employee_id!==id});save();render()}}});
   app.querySelectorAll("[data-edit-kpi]").forEach(function(b){b.onclick=function(){modal={t:"kpi",k:db.kpiTargets.find(function(t){return t.id===b.getAttribute("data-edit-kpi")})};render()}});
   app.querySelectorAll("[data-del-kpi]").forEach(function(b){b.onclick=function(){if(confirm("Xóa mục tiêu này?")){db.kpiTargets=db.kpiTargets.filter(function(t){return t.id!==b.getAttribute("data-del-kpi")});save();render()}}});
-  ["r-gross","r-discount","r-accessories","r-vat","r-kts","r-cost","r-deposit","e-target","k-amount"].forEach(function(id){var el=document.getElementById(id);if(el){fmtInput(el);if(id[0]==="r")el.addEventListener("input",recCalc)}});
+  ["r-gross","r-discount","r-accessories","r-vat","r-kts","r-cost","r-deposit","r-payment","e-target","k-amount"].forEach(function(id){var el=document.getElementById(id);if(el){fmtInput(el);if(id[0]==="r")el.addEventListener("input",recCalc)}});
   var rn=document.getElementById("r-nature");if(rn)rn.onchange=recCalc;recCalc();
   var fr=document.getElementById("f-rec");
   if(fr)fr.onsubmit=function(ev){ev.preventDefault();
-    var v={record_date:document.getElementById("r-date").value,voucher_no:document.getElementById("r-voucher").value,employee_id:document.getElementById("r-emp").value,customer:document.getElementById("r-customer").value,project:document.getElementById("r-project").value,gross:moneyVal("r-gross"),discount:moneyVal("r-discount"),accessories:moneyVal("r-accessories"),vat:moneyVal("r-vat"),kts_commission:moneyVal("r-kts"),project_cost:moneyVal("r-cost"),nature:document.getElementById("r-nature").value,deposit:moneyVal("r-deposit"),due_date:document.getElementById("r-due").value,debt_status:document.getElementById("r-status").value};
+    var v={record_date:document.getElementById("r-date").value,voucher_no:document.getElementById("r-voucher").value,employee_id:document.getElementById("r-emp").value,customer:document.getElementById("r-customer").value,project:document.getElementById("r-project").value,gross:moneyVal("r-gross"),discount:moneyVal("r-discount"),accessories:moneyVal("r-accessories"),vat:moneyVal("r-vat"),kts_commission:moneyVal("r-kts"),project_cost:moneyVal("r-cost"),nature:document.getElementById("r-nature").value,deposit:moneyVal("r-deposit"),payment_amount:document.getElementById("r-payment")?moneyVal("r-payment"):modal.r?modal.r.payment_amount||0:0,due_date:document.getElementById("r-due").value,debt_status:document.getElementById("r-status").value};
+    v.debt_status=normalizedDebtStatus(v);
     if(modal.r){Object.assign(modal.r,v)}else{db.records.push(Object.assign({id:uid(),created_at:new Date().toISOString(),created_by:null},v))}
     modal=null;save();render()};
   var fe=document.getElementById("f-emp");

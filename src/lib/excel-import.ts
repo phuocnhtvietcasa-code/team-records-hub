@@ -1,6 +1,6 @@
 import * as XLSX from "xlsx";
 import type { Employee, SalesRecordInsert } from "./data";
-import { DEBT_STATUS_LABELS, NATURE_LABELS } from "./finance";
+import { DEBT_STATUS_LABELS, NATURE_LABELS, normalizeDebtStatus, type RecordAmounts } from "./finance";
 
 export const EXCEL_COLUMNS = [
   ["voucher_no", "Mã phiếu"], ["record_date", "Ngày ghi nhận"],
@@ -85,11 +85,12 @@ export function parseSalesWorkbook(buffer: ArrayBuffer, employees: Pick<Employee
       const employee = matches[0];
       if (!identity || matches.length !== 1 || !employee) throw new Error("Nhân viên không tồn tại hoặc trùng tên; hãy dùng mã nhân viên");
       if (!text(values["customer"])) throw new Error("Khách hàng không được để trống");
-      const amounts = Object.fromEntries(["gross", "discount", "accessories", "vat", "kts_commission", "project_cost", "deposit", "payment_amount"].map((key) => [key, moneyValue(values[key], key === "gross")]));
+      const amounts = Object.fromEntries(["gross", "discount", "accessories", "vat", "kts_commission", "project_cost", "deposit", "payment_amount"].map((key) => [key, moneyValue(values[key], key === "gross")])) as Pick<RecordAmounts, "gross" | "discount" | "accessories" | "vat" | "kts_commission" | "project_cost" | "deposit" | "payment_amount">;
+      const debtStatus = enumValue(values["debt_status"], DEBT_STATUS_LABELS);
       records.push({
         voucher_no: voucher, employee_id: employee.id, customer: text(values["customer"]), project: text(values["project"]),
         record_date: dateValue(values["record_date"]), due_date: dateValue(values["due_date"]),
-        nature: enumValue(values["nature"], NATURE_LABELS), debt_status: enumValue(values["debt_status"], DEBT_STATUS_LABELS),
+        nature: enumValue(values["nature"], NATURE_LABELS), debt_status: normalizeDebtStatus({ ...amounts, debt_status: debtStatus }),
         ...amounts,
       });
       seen.add(normalize(voucher));

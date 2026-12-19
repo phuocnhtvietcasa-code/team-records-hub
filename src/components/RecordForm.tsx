@@ -10,6 +10,7 @@ import {
   debtAmount,
   formatVND,
   companyRevenue,
+  normalizeDebtStatus,
   netRevenue,
   remainingDebt,
   toISODate,
@@ -86,7 +87,7 @@ export function RecordForm({
       onSubmit={async (e) => {
         e.preventDefault();
         setBusy(true);
-        const ok = await onSubmit(v);
+        const ok = await onSubmit({ ...v, debt_status: normalizeDebtStatus(amounts) });
         setBusy(false);
         if (ok && !onDelete) setV(emptyRecord(v.employee_id));
       }}
@@ -135,7 +136,7 @@ export function RecordForm({
           <Input type="date" required value={v.due_date ?? ""} onChange={(e) => set("due_date", e.target.value)} />
         </Field>
         <Field label="Trạng thái công nợ" className="sm:col-span-2">
-          <Select value={v.debt_status ?? "chua_thanh_toan"} onValueChange={(x) => set("debt_status", x)}>
+          <Select value={readOnly ? v.debt_status ?? "chua_thanh_toan" : normalizeDebtStatus(amounts)} onValueChange={(x) => set("debt_status", x)}>
             <SelectTrigger><SelectValue /></SelectTrigger>
             <SelectContent>
               {Object.entries(DEBT_STATUS_LABELS).map(([k, l]) => <SelectItem key={k} value={k}>{l}</SelectItem>)}

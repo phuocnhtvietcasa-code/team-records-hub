@@ -12,6 +12,7 @@ import { RevenueSection } from "./revenue-ui";
 const LISTS = [
   { key: "deposit", label: "Đang có tiền cọc", amount: "Số tiền cọc", percent: "Tỷ lệ cọc" },
   { key: "unpaid", label: "Chưa thanh toán", amount: "Công nợ còn lại", percent: "Tỷ lệ nợ" },
+  { key: "overpaid", label: "Thừa tiền", amount: "Công nợ còn lại", percent: "Tỷ lệ nợ" },
   { key: "paid", label: "Đã thanh toán", amount: "Số tiền thanh toán", percent: null },
 ] as const;
 
@@ -35,7 +36,7 @@ export function DebtDetails({ records, employees, empMap }: { records: SalesReco
             </TableRow></TableHeader>
             <TableBody>
               {groups[list.key].map((r) => {
-                const amount = list.key === "deposit" ? r.deposit : list.key === "unpaid" ? remainingDebt(r) : r.payment_amount;
+                const amount = list.key === "deposit" ? r.deposit : list.key === "unpaid" || list.key === "overpaid" ? remainingDebt(r) : r.payment_amount;
                 return <TableRow key={r.id}>
                   <TableCell><Button type="button" variant="link" className="h-auto p-0" aria-label={`Xem phiếu ${r.voucher_no}`} onClick={() => setDetail(r)}>{r.voucher_no}</Button></TableCell>
                   <TableCell>{empMap.get(r.employee_id)?.full_name ?? "—"}</TableCell><TableCell>{r.customer}</TableCell>
