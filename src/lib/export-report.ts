@@ -12,477 +12,248 @@ function stamp(): string {
 }
 
 type PdfDoc = import("jspdf").jsPDF;
+type PdfDocWithTable = PdfDoc & { lastAutoTable?: { finalY: number } };
 type PdfColor = [number, number, number];
 
-const PDF = {
-  pageWidth: 210,
-  pageHeight: 297,
-  margin: 12,
-  contentWidth: 186,
-  ink: [30, 41, 59] as PdfColor,
-  slate: [71, 85, 105] as PdfColor,
-  muted: [100, 116, 139] as PdfColor,
-  faint: [148, 163, 184] as PdfColor,
-  line: [226, 232, 240] as PdfColor,
-  paper: [248, 250, 252] as PdfColor,
-  orange: [194, 65, 12] as PdfColor,
-  green: [21, 128, 61] as PdfColor,
-  amber: [180, 83, 9] as PdfColor,
-  red: [185, 28, 28] as PdfColor,
+const MARGIN = 12;
+const CONTENT_W = 273;
+const PAGE_W = 297;
+const PAGE_H = 210;
+const C = {
+  orange: [240, 78, 0] as PdfColor,
+  softOrange: [255, 244, 237] as PdfColor,
+  charcoal: [45, 46, 48] as PdfColor,
+  slate: [77, 77, 79] as PdfColor,
+  white: [255, 255, 255] as PdfColor,
+  backdrop: [247, 247, 248] as PdfColor,
+  border: [229, 231, 235] as PdfColor,
+  green: [22, 163, 74] as PdfColor,
+  amber: [217, 119, 6] as PdfColor,
+  red: [220, 38, 38] as PdfColor,
+  muted: [156, 163, 175] as PdfColor,
+  fresh: [100, 116, 139] as PdfColor,
 };
+const FONT_FALLBACK = '"Segoe UI", Arial, sans-serif';
+let fontsPromise: Promise<string> | undefined;
+let logoDataUrlPromise: Promise<{ dataUrl: string; width: number; height: number } | null> | undefined;
+let loadedLogo: { dataUrl: string; width: number; height: number } | null = null;
+let chartFontFamily = FONT_FALLBACK;
 
-function setTextColor(doc: PdfDoc, color: PdfColor) {
-  doc.setTextColor(...color);
+function safeNumber(v: unknown): number {
+  const n = Number(v);
+  return Number.isFinite(n) ? Math.max(0, n) : 0;
 }
-
-function fitText(doc: PdfDoc, text: string, maxWidth: number, baseSize: number, minSize = 5.2) {
-  const safeText = String(text ?? "");
-  let size = baseSize;
-  doc.setFontSize(size);
-  while (size > minSize && doc.getTextWidth(safeText) > maxWidth) {
-    size = Math.max(minSize, size - 0.25);
-    doc.setFontSize(size);
-  }
-  return size;
+function formatCompactVND(v: unknown): string {
+  const n = safeNumber(v);
+  if (n === 0) return "0 ₫";
+  const [amount, suffix] = n >= 1_000_000_000 ? [n / 1_000_000_000, " tỷ"] : n >= 1_000_000 ? [n / 1_000_000, " tr"] : n >= 1_000 ? [n / 1_000, " k"] : [n, " ₫"];
+  return `${new Intl.NumberFormat("vi-VN", { maximumFractionDigits: amount < 10 ? 2 : 0 }).format(amount)}${suffix}`;
 }
-
-function drawFittedText(
-  doc: PdfDoc,
-  text: string,
-  x: number,
-  y: number,
-  maxWidth: number,
-  fontSize: number,
-  align: "left" | "center" | "right" = "left",
-  minSize = 5.2,
-  singleLine = false,
-) {
-  const safeText = String(text ?? "");
-  fitText(doc, safeText, maxWidth, fontSize, minSize);
-  if (!singleLine) {
-    doc.text(safeText, x, y, { align, maxWidth });
-    return;
-  }
-
-  let fitted = safeText;
-  if (doc.getTextWidth(fitted) > maxWidth) {
-    const characters = Array.from(safeText.trimEnd());
-    while (characters.length > 0 && doc.getTextWidth(`${characters.join("")}…`) > maxWidth) {
-      characters.pop();
+function formatPercent(v: unknown, digits = 1): string {
+  const n = Number(v);
+  return `${new Intl.NumberFormat("vi-VN", { minimumFractionDigits: digits, maximumFractionDigits: digits }).format(Number.isFinite(n) ? n : 0)}%`;
+}
+function percentLabel(value: number) { return formatPercent(value); }
+function fitCanvasText(ctx: CanvasRenderingContext2D, value: unknown, maxWidth: number): string {
+  const text = String(value ?? "");
+  if (!(maxWidth > 0)) return "";
+  if (ctx.measureText(text).width <= maxWidth) return text;
+  const chars = Array.from(text);
+  while (chars.length && ctx.measureText(`${chars.join("")}…`).width > maxWidth) chars.pop();
+  return `${chars.join("").trimEnd()}…`;
+}
+function fitPdfText(doc: PdfDoc, value: unknown, maxWidth: number): string {
+  const text = String(value ?? "");
+  if (!(maxWidth > 0)) return "";
+  let size = doc.getFontSize();
+  while (size > 5 && doc.getTextWidth(text) > maxWidth) { size = Math.max(5, size - 0.25); doc.setFontSize(size); }
+  if (doc.getTextWidth(text) <= maxWidth) return text;
+  const chars = Array.from(text);
+  while (chars.length && doc.getTextWidth(`${chars.join("")}…`) > maxWidth) chars.pop();
+  return `${chars.join("").trimEnd()}…`;
+}
+function wrapCanvasText(ctx: CanvasRenderingContext2D, value: unknown, maxWidth: number, maxLines = 2): string[] {
+  const words = String(value ?? "").trim().split(/\s+/).filter(Boolean);
+  if (!words.length || maxLines < 1) return [];
+  const lines: string[] = [];
+  let line = "";
+  for (let i = 0; i < words.length; i++) {
+    if (lines.length === maxLines - 1) {
+      lines.push(fitCanvasText(ctx, [line, ...words.slice(i)].filter(Boolean).join(" "), maxWidth));
+      return lines;
     }
-    fitted = `${characters.join("").trimEnd()}…`;
+    const word = words[i] ?? "";
+    const candidate = line ? `${line} ${word}` : word;
+    if (line && ctx.measureText(candidate).width > maxWidth) { lines.push(line); line = word; }
+    else line = candidate;
   }
-  doc.text(fitted, x, y, { align });
+  if (line) lines.push(fitCanvasText(ctx, line, maxWidth));
+  return lines;
 }
-
-function drawExecutiveHeader(
-  doc: PdfDoc,
-  title: string,
-  scopeLabel: string,
-  periodLabel: string,
-  exportedAt: string,
-) {
-  doc.setFillColor(...PDF.orange);
-  doc.rect(0, 0, PDF.pageWidth, 2.4, "F");
-
-  doc.setFont("Roboto", "bold");
-  setTextColor(doc, PDF.ink);
-  doc.setFontSize(16);
-  doc.text("VIETCASA", PDF.margin, 12.5);
-  doc.setFontSize(9.3);
-  doc.text(title, PDF.margin, 21.5, { maxWidth: 99 });
-
-  const boxX = 120;
-  const boxY = 5.5;
-  const boxW = 78;
-  const boxH = 22.5;
-  doc.setFillColor(...PDF.paper);
-  doc.setDrawColor(...PDF.line);
-  doc.setLineWidth(0.35);
-  doc.roundedRect(boxX, boxY, boxW, boxH, 2, 2, "FD");
-  const metadata = [
-    ["Phạm vi", scopeLabel],
-    ["Kỳ báo cáo", periodLabel],
-    ["Ngày giờ xuất", exportedAt],
-  ] as const;
-  metadata.forEach(([label, value], index) => {
-    const rowY = 11.2 + index * 6.1;
-    doc.setFont("Roboto", "normal");
-    doc.setFontSize(6.6);
-    setTextColor(doc, PDF.muted);
-    doc.text(label, boxX + 3.2, rowY);
-    doc.setFont("Roboto", "bold");
-    setTextColor(doc, PDF.ink);
-    drawFittedText(doc, value, boxX + boxW - 3.2, rowY, 48, 6.8, "right", 5.3);
-  });
-
-  doc.setDrawColor(...PDF.line);
-  doc.setLineWidth(0.35);
-  doc.line(PDF.margin, 31.5, PDF.pageWidth - PDF.margin, 31.5);
-}
-
-function drawFooterNote(doc: PdfDoc, pageNumber: number, note: string) {
-  doc.setDrawColor(...PDF.line);
-  doc.setLineWidth(0.3);
-  doc.line(PDF.margin, 260, PDF.pageWidth - PDF.margin, 260);
-  doc.setFont("Roboto", "normal");
-  doc.setFontSize(6.2);
-  setTextColor(doc, PDF.muted);
-  doc.text(note, PDF.margin, 292, { maxWidth: 150 });
-  doc.text(`Trang ${pageNumber}`, PDF.pageWidth - PDF.margin, 292, { align: "right" });
-}
-
-function drawSignatures(doc: PdfDoc, roles: string[]) {
-  const gap = roles.length === 3 ? 6 : 12;
-  const columnWidth = (PDF.contentWidth - gap * (roles.length - 1)) / roles.length;
-  roles.forEach((role, index) => {
-    const x = PDF.margin + index * (columnWidth + gap);
-    const center = x + columnWidth / 2;
-    doc.setFont("Roboto", "bold");
-    doc.setFontSize(7.2);
-    setTextColor(doc, PDF.ink);
-    doc.text(role, center, 269, { align: "center", maxWidth: columnWidth });
-    doc.setDrawColor(...PDF.faint);
-    doc.setLineWidth(0.3);
-    doc.line(x + 3, 282, x + columnWidth - 3, 282);
-  });
-}
-
-interface KpiCard {
-  label: string;
-  value: string;
-  note?: string;
-  tone?: "primary" | "amber" | "red";
-  badge?: { text: string; tone: "green" | "amber" | "red" | "neutral" };
-}
-
-function drawKpiCards(doc: PdfDoc, y: number, cards: KpiCard[]) {
-  const gap = 3;
-  const width = (PDF.contentWidth - gap * 3) / 4;
-  const height = 36;
-  cards.forEach((card, index) => {
-    const x = PDF.margin + index * (width + gap);
-    const primary = card.tone === "primary";
-    const background = primary ? PDF.ink : card.tone === "amber" ? [255, 251, 235] as PdfColor : card.tone === "red" ? [254, 242, 242] as PdfColor : PDF.paper;
-    const border = primary ? PDF.ink : card.tone === "amber" ? [253, 230, 138] as PdfColor : card.tone === "red" ? [254, 202, 202] as PdfColor : PDF.line;
-    doc.setFillColor(...background);
-    doc.setDrawColor(...border);
-    doc.setLineWidth(0.4);
-    doc.roundedRect(x, y, width, height, 2.3, 2.3, "FD");
-
-    doc.setFont("Roboto", "bold");
-    setTextColor(doc, primary ? [254, 215, 170] : card.tone === "amber" ? PDF.amber : card.tone === "red" ? PDF.red : PDF.muted);
-    drawFittedText(doc, card.label, x + 3, y + 7, width - 6, 6.8, "left", 5.6);
-
-    doc.setFont("Roboto", "bold");
-    setTextColor(doc, primary ? [255, 255, 255] : card.tone === "amber" ? PDF.amber : card.tone === "red" ? PDF.red : PDF.ink);
-    drawFittedText(doc, card.value, x + 3, y + 18, width - 6, primary ? 10.2 : 9.2, "left", 6.2);
-
-    if (card.note) {
-      doc.setFont("Roboto", "normal");
-      setTextColor(doc, primary ? [203, 213, 225] : PDF.muted);
-      drawFittedText(doc, card.note, x + 3, y + (card.badge ? 23.5 : 29), width - 6, 5.8, "left", 5.1);
+function shortenCustomerForChart(name: unknown): string {
+  const original = String(name ?? "").trim();
+  let value = original;
+  const prefixes = [/^CÔNG\s+TY\s+/i, /^CTY\.?\s+/i, /^TRÁCH\s+NHIỆM\s+HỮU\s+HẠN\s+/i, /^TNHH\s+/i, /^CỔ\s+PHẦN\s+/i, /^CP\.?\s+/i, /^DESIGN\s*&\s*BUILD\s+/i, /^(TƯ\s+VẤN|ĐẦU\s+TƯ|THIẾT\s+KẾ|XÂY\s+DỰNG|KIẾN\s+TRÚC|NỘI\s+THẤT|VÀ)\s+/i];
+  let changed = true;
+  while (changed && value) {
+    changed = false;
+    value = value.replace(/^[\s\-–—&]+|[\s\-–—&]+$/g, "").trim();
+    for (const prefix of prefixes) {
+      if (prefix.test(value)) { value = value.replace(prefix, "").trim(); changed = true; break; }
     }
-    if (card.badge) {
-      const badgeColor = card.badge.tone === "green" ? [220, 252, 231] as PdfColor : card.badge.tone === "amber" ? [255, 237, 213] as PdfColor : card.badge.tone === "red" ? [254, 226, 226] as PdfColor : [226, 232, 240] as PdfColor;
-      const badgeText = card.badge.tone === "green" ? [22, 101, 52] as PdfColor : card.badge.tone === "amber" ? [154, 52, 18] as PdfColor : card.badge.tone === "red" ? [153, 27, 27] as PdfColor : PDF.slate;
-      const badgeY = y + 27;
-      doc.setFillColor(...badgeColor);
-      doc.roundedRect(x + 3, badgeY, width - 6, 6, 2, 2, "F");
-      doc.setFont("Roboto", "bold");
-      doc.setFontSize(5.8);
-      setTextColor(doc, badgeText);
-      doc.text(card.badge.text, x + width / 2, badgeY + 4.05, { align: "center", maxWidth: width - 10 });
-    }
+  }
+  return value || original;
+}
+function hexColor(rgb: PdfColor): string { return `#${rgb.map((n) => n.toString(16).padStart(2, "0")).join("")}`; }
+function roundedRect(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, r: number) {
+  if (!(w > 0 && h > 0)) return;
+  const radius = Math.max(0, Math.min(r, w / 2, h / 2));
+  ctx.beginPath(); ctx.roundRect(x, y, w, h, radius);
+}
+function loadFonts(): Promise<string> {
+  fontsPromise ??= (async () => {
+    try {
+      if (typeof document === "undefined" || !document.fonts || typeof FontFace === "undefined") return FONT_FALLBACK;
+      const regular = new FontFace("Roboto", `url(data:font/ttf;base64,${ROBOTO_REGULAR_B64})`, { weight: "400" });
+      const bold = new FontFace("Roboto", `url(data:font/ttf;base64,${ROBOTO_BOLD_B64})`, { weight: "700" });
+      const loaded = await Promise.all([regular.load(), bold.load()]);
+      loaded.forEach((font) => document.fonts.add(font));
+      chartFontFamily = 'Roboto, "Segoe UI", Arial, sans-serif';
+      return chartFontFamily;
+    } catch { return FONT_FALLBACK; }
+  })();
+  return fontsPromise;
+}
+function loadLogo(): Promise<{ dataUrl: string; width: number; height: number } | null> {
+  logoDataUrlPromise ??= new Promise((resolve) => {
+    try {
+      const image = new Image();
+      image.onload = () => {
+        try {
+          if (!image.naturalWidth || !image.naturalHeight) { resolve(null); return; }
+          const canvas = document.createElement("canvas"); canvas.width = image.naturalWidth; canvas.height = image.naturalHeight;
+          const ctx = canvas.getContext("2d");
+          if (!ctx) { resolve(null); return; }
+          ctx.drawImage(image, 0, 0); resolve({ dataUrl: canvas.toDataURL("image/png"), width: image.naturalWidth, height: image.naturalHeight });
+        } catch { resolve(null); }
+      };
+      image.onerror = () => resolve(null); image.src = "/logo.png";
+    } catch { resolve(null); }
   });
-  return y + height;
+  return logoDataUrlPromise;
 }
-
-function chartFrame(doc: PdfDoc, x: number, y: number, width: number, height: number, title: string) {
-  doc.setFillColor(255, 255, 255);
-  doc.setDrawColor(...PDF.line);
-  doc.setLineWidth(0.35);
-  doc.roundedRect(x, y, width, height, 2, 2, "FD");
-  doc.setFont("Roboto", "bold");
-  setTextColor(doc, PDF.ink);
-  drawFittedText(doc, title, x + 3, y + 7, width - 6, 7.1, "left", 5.5);
+async function preparePdfAssets() { await loadFonts(); loadedLogo = await loadLogo(); }
+function setPdfTextColor(doc: PdfDoc, color: PdfColor) { doc.setTextColor(...color); }
+function drawBrand(doc: PdfDoc) {
+  if (loadedLogo && loadedLogo.width > 0 && loadedLogo.height > 0) {
+    const ratio = Math.min(38 / loadedLogo.width, 9.2 / loadedLogo.height);
+    const w = loadedLogo.width * ratio, h = loadedLogo.height * ratio;
+    doc.addImage(loadedLogo.dataUrl, "PNG", MARGIN, 7 + (9.2 - h) / 2, w, h);
+  } else {
+    doc.setFont("Roboto", "bold"); doc.setFontSize(14);
+    doc.setTextColor(...C.orange); doc.text("VIET", MARGIN, 13.2);
+    doc.setTextColor(...C.charcoal); doc.text("CASA", MARGIN + 15, 13.2);
+  }
 }
-
-function drawLegendItem(doc: PdfDoc, x: number, y: number, color: PdfColor, label: string, width: number) {
-  doc.setFillColor(...color);
-  doc.roundedRect(x, y - 2.1, 2.2, 2.2, 0.4, 0.4, "F");
-  doc.setFont("Roboto", "normal");
-  setTextColor(doc, PDF.slate);
-  drawFittedText(doc, label, x + 3.3, y, width - 3.3, 5.7, "left", 4.8, true);
-}
-
-function drawStackedBar(doc: PdfDoc, x: number, y: number, width: number, height: number, values: number[], colors: PdfColor[]) {
-  const safeValues = values.map((value) => Math.max(0, value));
-  const total = safeValues.reduce((sum, value) => sum + value, 0);
-  doc.setFillColor(...PDF.line);
-  doc.roundedRect(x, y, width, height, height / 2, height / 2, "F");
-  if (total <= 0) return;
-  const segments = safeValues
-    .map((value, index) => ({ value, color: colors[index] }))
-    .filter((segment) => segment.value > 0);
-  let cursor = x;
-  let drawnWidth = 0;
-  segments.forEach((segment, index) => {
-    const segmentWidth = Math.max(0, index === segments.length - 1 ? width - drawnWidth : width * segment.value / total);
-    if (segmentWidth <= 0) return;
-    doc.setFillColor(...segment.color);
-    doc.rect(cursor, y, segmentWidth, height, "F");
-    cursor += segmentWidth;
-    drawnWidth += segmentWidth;
+function drawPageFrame(doc: PdfDoc, title: string, scope: string, period: string, exportedAt: string, slide: number) {
+  doc.setFillColor(...C.backdrop); doc.rect(0, 0, PAGE_W, PAGE_H, "F");
+  doc.setFillColor(...C.orange); doc.rect(0, 0, PAGE_W * 0.72, 2, "F");
+  doc.setFillColor(...C.slate); doc.rect(PAGE_W * 0.72, 0, PAGE_W * 0.28, 2, "F");
+  drawBrand(doc);
+  const titleX = MARGIN + 43;
+  doc.setFont("Roboto", "bold"); doc.setFontSize(slide === 1 ? 13 : 10.5); setPdfTextColor(doc, C.charcoal);
+  const fittedTitle = fitPdfText(doc, title, 213 - titleX - 4); doc.text(fittedTitle, titleX, 13.5);
+  const boxX = 213, boxY = 4, boxW = 72, boxH = 15;
+  doc.setFillColor(...C.white); doc.setDrawColor(...C.border); doc.setLineWidth(0.3);
+  if (boxW > 0 && boxH > 0) doc.roundedRect(boxX, boxY, boxW, boxH, 1.5, 1.5, "FD");
+  const metadata: [string, string][] = [["Phạm vi", scope], ["Kỳ", period], ["Xuất", exportedAt]];
+  metadata.forEach(([label, value], i) => {
+    const y = 8 + i * 4.2; doc.setFont("Roboto", "normal"); doc.setFontSize(5.4); setPdfTextColor(doc, C.fresh); doc.text(label, boxX + 2.5, y);
+    doc.setFont("Roboto", "bold"); doc.setFontSize(5.6); setPdfTextColor(doc, C.charcoal);
+    doc.text(fitPdfText(doc, value, 42), boxX + boxW - 2.5, y, { align: "right" });
   });
-  doc.setDrawColor(255, 255, 255);
-  doc.setLineWidth(0.25);
-  doc.roundedRect(x, y, width, height, height / 2, height / 2, "S");
+  doc.setDrawColor(...C.border); doc.setLineWidth(0.3); doc.line(MARGIN, 22, PAGE_W - MARGIN, 22);
 }
-
+function drawFooter(doc: PdfDoc, page: number, total: number) {
+  doc.setDrawColor(...C.border); doc.setLineWidth(0.25); doc.line(MARGIN, 201, PAGE_W - MARGIN, 201);
+  doc.setFont("Roboto", "bold"); doc.setFontSize(5.5); setPdfTextColor(doc, C.fresh);
+  doc.text("VIETCASA · BÁO CÁO QUẢN TRỊ", MARGIN, 206);
+  doc.text(`Slide ${page} / ${total}`, PAGE_W - MARGIN, 206, { align: "right" });
+}
+function stampFooters(doc: PdfDoc) {
+  const total = doc.getNumberOfPages();
+  for (let page = 1; page <= total; page++) { doc.setPage(page); drawFooter(doc, page, total); }
+}
+function drawSignatures(doc: PdfDoc, roles: string[], title: string, scope: string, period: string, exportedAt: string) {
+  const finalY = (doc as PdfDocWithTable).lastAutoTable?.finalY;
+  if (finalY !== undefined && finalY > 162) {
+    doc.addPage();
+    drawPageFrame(doc, title, scope, period, exportedAt, 2);
+  }
+  const gap = roles.length === 3 ? 8 : 14;
+  const w = (CONTENT_W - gap * (roles.length - 1)) / roles.length;
+  roles.forEach((role, i) => {
+    const x = MARGIN + i * (w + gap); doc.setFont("Roboto", "bold"); doc.setFontSize(6.8); setPdfTextColor(doc, C.charcoal);
+    doc.text(role, x + w / 2, 172, { align: "center", maxWidth: w });
+    doc.setDrawColor(...C.muted); doc.setLineWidth(0.25); doc.line(x + 4, 191, x + w - 4, 191);
+  });
+}
+interface KpiCard { label: string; value: string; note?: string; tone?: "orange" | "slate" | "amber" | "red"; pill?: string; pillTone?: "green" | "orange" | "neutral" | "amber" | "red"; }
+function drawKpiCard(doc: PdfDoc, x: number, y: number, w: number, card: KpiCard) {
+  const h = 31; doc.setFillColor(...C.white); doc.setDrawColor(...C.border); doc.setLineWidth(0.3);
+  if (w > 0 && h > 0) doc.roundedRect(x, y, w, h, 2, 2, "FD");
+  const accent = card.tone === "orange" ? C.orange : card.tone === "amber" ? C.amber : card.tone === "red" ? C.red : C.slate;
+  doc.setFillColor(...accent); if (w - 2 > 0 && 2 > 0) doc.roundedRect(x + 1, y + 1, w - 2, 2, 0.8, 0.8, "F");
+  doc.setFont("Roboto", "bold"); doc.setFontSize(6.1); setPdfTextColor(doc, C.fresh);
+  doc.text(fitPdfText(doc, card.label, w - 8), x + 4, y + 9);
+  doc.setFont("Roboto", "bold"); doc.setFontSize(12); setPdfTextColor(doc, card.tone === "orange" ? C.orange : card.tone === "amber" ? C.amber : card.tone === "red" ? C.red : C.charcoal);
+  let val = String(card.value ?? ""); while (doc.getFontSize() > 7 && doc.getTextWidth(val) > w - 8) doc.setFontSize(doc.getFontSize() - 0.5);
+  doc.text(fitPdfText(doc, val, w - 8), x + 4, y + 17.5);
+  doc.setFont("Roboto", "normal"); doc.setFontSize(5.2); setPdfTextColor(doc, C.fresh); doc.text(fitPdfText(doc, card.note ?? "", w - 8), x + 4, y + 22.3);
+  if (card.pill) {
+    const pillColors: Record<NonNullable<KpiCard["pillTone"]>, [PdfColor, PdfColor]> = { green: [[220, 252, 231], [21, 128, 61]], orange: [C.softOrange, C.orange], neutral: [[243, 244, 246], C.fresh], amber: [[255, 247, 237], C.amber], red: [[254, 242, 242], C.red] };
+    const [bg, fg] = pillColors[card.pillTone ?? "neutral"];
+    doc.setFillColor(...bg); if (w - 8 > 0 && 4 > 0) doc.roundedRect(x + 4, y + 25.3, w - 8, 4, 1.5, 1.5, "F");
+    doc.setFont("Roboto", "bold"); doc.setFontSize(4.8); setPdfTextColor(doc, fg); doc.text(fitPdfText(doc, card.pill, w - 12), x + w / 2, y + 28.1, { align: "center" });
+  }
+}
+function drawKpiCards(doc: PdfDoc, cards: KpiCard[]) {
+  const gap = 3, w = (CONTENT_W - gap * 3) / 4;
+  cards.forEach((card, i) => drawKpiCard(doc, MARGIN + i * (w + gap), 25, w, card));
+}
+function drawInsight(doc: PdfDoc, text: string) {
+  const y = 171, h = 17; doc.setFillColor(...C.softOrange); doc.setDrawColor(...C.softOrange); if (CONTENT_W > 0 && h > 0) doc.roundedRect(MARGIN, y, CONTENT_W, h, 2, 2, "F");
+  doc.setFillColor(...C.orange); doc.rect(MARGIN, y, 2.2, h, "F"); doc.setFont("Roboto", "bold"); doc.setFontSize(7.1); setPdfTextColor(doc, C.charcoal);
+  doc.text(fitPdfText(doc, text, CONTENT_W - 14), MARGIN + 7, y + 10);
+}
+function drawDonut(ctx: CanvasRenderingContext2D, cx: number, cy: number, radius: number, values: number[], colors: string[], lineWidth: number) {
+  ctx.lineWidth = lineWidth; ctx.lineCap = "butt"; ctx.strokeStyle = hexColor(C.border); ctx.beginPath(); ctx.arc(cx, cy, radius, 0, Math.PI * 2); ctx.stroke();
+  const safe = values.map(safeNumber), total = safe.reduce((a, b) => a + b, 0); if (!(total > 0)) return;
+  let angle = -Math.PI / 2;
+  safe.forEach((value, i) => { if (!(value > 0)) return; const next = angle + value / total * Math.PI * 2; ctx.strokeStyle = colors[i] ?? hexColor(C.border); ctx.beginPath(); ctx.arc(cx, cy, radius, angle, next); ctx.stroke(); angle = next; });
+}
+function createCanvasChart(widthMm: number, heightMm: number, title: string, draw: (ctx: CanvasRenderingContext2D, w: number, h: number) => void): string {
+  const scale = 4, dpr = 3, w = widthMm * scale, h = heightMm * scale;
+  const canvas = document.createElement("canvas"); canvas.width = w * dpr; canvas.height = h * dpr;
+  const ctx = canvas.getContext("2d"); if (!ctx) return "";
+  ctx.scale(dpr, dpr); ctx.fillStyle = "#FFFFFF"; roundedRect(ctx, 2, 2, w - 4, h - 4, 8); ctx.fill();
+  ctx.strokeStyle = hexColor(C.border); ctx.lineWidth = 1; roundedRect(ctx, 2, 2, w - 4, h - 4, 8); ctx.stroke();
+  ctx.fillStyle = hexColor(C.charcoal); ctx.font = `700 13px ${chartFontFamily}`; ctx.fillText(fitCanvasText(ctx, title, w - 32), 16, 28);
+  ctx.textAlign = "left"; ctx.textBaseline = "alphabetic";
+  draw(ctx, w, h);
+  return canvas.toDataURL("image/png");
+}
+function canvasText(ctx: CanvasRenderingContext2D, text: unknown, x: number, y: number, maxW: number, font = `500 9px ${chartFontFamily}`, color = hexColor(C.charcoal)) {
+  ctx.font = font; ctx.fillStyle = color; ctx.fillText(fitCanvasText(ctx, text, maxW), x, y);
+}
 async function makePdf() {
   const { jsPDF } = await import("jspdf");
   const { autoTable } = await import("jspdf-autotable");
-  const doc = new jsPDF({ orientation: "portrait", unit: "mm", format: "a4" });
-  doc.addFileToVFS("Roboto-Regular.ttf", ROBOTO_REGULAR_B64);
-  doc.addFileToVFS("Roboto-Bold.ttf", ROBOTO_BOLD_B64);
-  doc.addFont("Roboto-Regular.ttf", "Roboto", "normal");
-  doc.addFont("Roboto-Bold.ttf", "Roboto", "bold");
+  const doc = new jsPDF({ orientation: "landscape", unit: "mm", format: "a4" });
+  doc.addFileToVFS("Roboto-Regular.ttf", ROBOTO_REGULAR_B64); doc.addFileToVFS("Roboto-Bold.ttf", ROBOTO_BOLD_B64);
+  doc.addFont("Roboto-Regular.ttf", "Roboto", "normal"); doc.addFont("Roboto-Bold.ttf", "Roboto", "bold");
+  await preparePdfAssets();
   return { doc, autoTable };
-}
-
-function drawVerticalTicks(doc: PdfDoc, x: number, startY: number, endY: number, tickLength: number, gap: number) {
-  const safeTickLength = Math.max(0.1, tickLength);
-  const safeGap = Math.max(0, gap);
-  for (let tickY = startY; tickY < endY; tickY += safeTickLength + safeGap) {
-    doc.line(x, tickY, x, Math.min(endY, tickY + safeTickLength));
-  }
-}
-
-function percentLabel(value: number) {
-  return `${value.toLocaleString("vi-VN", { minimumFractionDigits: 1, maximumFractionDigits: 1 })}%`;
-}
-
-function drawSalesEmployeeChart(
-  doc: PdfDoc,
-  x: number,
-  y: number,
-  width: number,
-  height: number,
-  employees: SalesReportData["perEmp"],
-) {
-  chartFrame(doc, x, y, width, height, "Hiệu suất & Mục tiêu KPI theo Nhân viên");
-  drawLegendItem(doc, x + 3, y + 14.2, PDF.ink, "DT thuần NV", 34);
-  doc.setDrawColor(...PDF.orange);
-  drawVerticalTicks(doc, x + 43, y + 11.6, y + 14.6, 0.8, 0.8);
-  doc.setFont("Roboto", "normal");
-  doc.setFontSize(5.7);
-  setTextColor(doc, PDF.slate);
-  doc.text("Mục tiêu KPI", x + 46, y + 14.2);
-
-  if (!employees.length) {
-    doc.setFont("Roboto", "normal");
-    doc.setFontSize(6.5);
-    setTextColor(doc, PDF.muted);
-    doc.text("Không có dữ liệu nhân viên trong kỳ.", x + 4, y + 28);
-    return;
-  }
-
-  const rowsTop = y + 19;
-  const rowHeight = Math.min(8.5, (height - 22) / employees.length);
-  const plotX = x + 33;
-  const plotWidth = width - 51;
-  const maxValue = Math.max(1, ...employees.flatMap((employee) => [employee.sales, employee.target]));
-  employees.forEach((employee, index) => {
-    const rowY = rowsTop + index * rowHeight;
-    const trackHeight = Math.max(1, Math.min(2.3, rowHeight * 0.5));
-    const baselineY = rowY + rowHeight * 0.65;
-    const trackY = baselineY - trackHeight * 0.78;
-    doc.setFont("Roboto", "normal");
-    setTextColor(doc, PDF.slate);
-    drawFittedText(doc, employee.name, x + 3, baselineY, 27, 5.6, "left", 4.4, true);
-
-    doc.setFillColor(...PDF.line);
-    doc.roundedRect(plotX, trackY, plotWidth, trackHeight, trackHeight / 2, trackHeight / 2, "F");
-    const barColor = employee.target > 0 && employee.pct >= 100 ? PDF.green : PDF.ink;
-    const barWidth = Math.min(plotWidth, Math.max(0, employee.sales / maxValue * plotWidth));
-    if (barWidth > 0) {
-      doc.setFillColor(...barColor);
-      doc.roundedRect(plotX, trackY, barWidth, trackHeight, trackHeight / 2, trackHeight / 2, "F");
-    }
-    if (employee.target > 0) {
-      const markerX = plotX + Math.min(plotWidth, employee.target / maxValue * plotWidth);
-      doc.setDrawColor(...PDF.orange);
-      doc.setLineWidth(0.35);
-      drawVerticalTicks(doc, markerX, rowY + 0.15, rowY + rowHeight - 0.15, 0.65, 0.55);
-    }
-    doc.setFont("Roboto", "bold");
-    setTextColor(doc, employee.target > 0 && employee.pct >= 100 ? PDF.green : employee.target > 0 ? PDF.ink : PDF.muted);
-    drawFittedText(doc, employee.target > 0 ? percentLabel(employee.pct) : "—", x + width - 3, baselineY, 15, 5.8, "right", 4.8, true);
-  });
-}
-
-function drawSalesRevenueChart(
-  doc: PdfDoc,
-  x: number,
-  y: number,
-  width: number,
-  height: number,
-  employeeNet: number,
-  directCompanyNet: number,
-  companyNet: number,
-  gross: number,
-) {
-  chartFrame(doc, x, y, width, height, "Cơ cấu Nguồn Doanh thu");
-  const employeePart = Math.max(0, employeeNet);
-  const directPart = Math.max(0, directCompanyNet);
-  const companyPart = Math.max(0, companyNet);
-  const remainingGross = Math.max(0, gross - companyNet);
-  const companyComposition = employeePart + directPart;
-  const grossComposition = companyPart + remainingGross;
-  const employeePct = companyComposition > 0 ? employeePart / companyComposition * 100 : 0;
-  const directPct = companyComposition > 0 ? directPart / companyComposition * 100 : 0;
-  const companyPct = grossComposition > 0 ? companyPart / grossComposition * 100 : 0;
-  const remainingPct = grossComposition > 0 ? remainingGross / grossComposition * 100 : 0;
-
-  drawLegendItem(doc, x + 3, y + 16, PDF.ink, `Tổng DT thuần NV · ${percentLabel(employeePct)}`, width - 6);
-  drawLegendItem(doc, x + 3, y + 22, PDF.orange, `DT thuần trực tiếp Công ty · ${percentLabel(directPct)}`, width - 6);
-  drawStackedBar(doc, x + 4, y + 26, width - 8, 5, [employeePart, directPart], [PDF.ink, PDF.orange]);
-  doc.setFont("Roboto", "normal");
-  doc.setFontSize(5.5);
-  setTextColor(doc, PDF.muted);
-  doc.text("Cơ cấu trong DT thuần Công ty", x + 4, y + 36);
-
-  drawLegendItem(doc, x + 3, y + 46, PDF.green, `DT thuần Công ty · ${percentLabel(companyPct)}`, width - 6);
-  drawLegendItem(doc, x + 3, y + 52, PDF.faint, `Phần còn lại DT gốc · ${percentLabel(remainingPct)}`, width - 6);
-  drawStackedBar(doc, x + 4, y + 56, width - 8, 5, [companyPart, remainingGross], [PDF.green, PDF.faint]);
-  doc.setFont("Roboto", "normal");
-  doc.setFontSize(5.5);
-  setTextColor(doc, PDF.muted);
-  doc.text("Cơ cấu trên tổng doanh số gốc", x + 4, y + 66);
-}
-
-interface EmployeeAging {
-  name: string;
-  fresh: number;
-  soon: number;
-  overdue: number;
-  total: number;
-}
-
-function drawDebtEmployeeChart(
-  doc: PdfDoc,
-  x: number,
-  y: number,
-  width: number,
-  height: number,
-  employees: EmployeeAging[],
-) {
-  chartFrame(doc, x, y, width, height, "Cơ cấu Tuổi nợ theo Nhân viên");
-  drawLegendItem(doc, x + 3, y + 14, [71, 85, 105], "Mới", 19);
-  drawLegendItem(doc, x + 24, y + 14, [217, 119, 6], "Sắp đến hạn", 32);
-  drawLegendItem(doc, x + 57, y + 14, [220, 38, 38], "Quá hạn", 26);
-  if (!employees.length) {
-    doc.setFont("Roboto", "normal");
-    doc.setFontSize(6.5);
-    setTextColor(doc, PDF.muted);
-    doc.text("Không có dữ liệu công nợ theo nhân viên.", x + 4, y + 28);
-    return;
-  }
-
-  const rowsTop = y + 19;
-  const rowHeight = Math.min(8.5, (height - 22) / employees.length);
-  const labelWidth = 27;
-  const totalWidth = 19;
-  const plotX = x + 3 + labelWidth;
-  const plotWidth = width - labelWidth - totalWidth - 10;
-  const maxTotal = Math.max(1, ...employees.map((employee) => employee.total));
-  employees.forEach((employee, index) => {
-    const rowY = rowsTop + index * rowHeight;
-    const barHeight = Math.max(1, Math.min(2.4, rowHeight * 0.5));
-    const baselineY = rowY + rowHeight * 0.65;
-    doc.setFont("Roboto", "normal");
-    setTextColor(doc, PDF.slate);
-    drawFittedText(doc, employee.name, x + 3, baselineY, labelWidth - 1, 5.6, "left", 4.4, true);
-    const barY = baselineY - barHeight * 0.78;
-    const totalBarWidth = Math.min(plotWidth, employee.total / maxTotal * plotWidth);
-    doc.setFillColor(...PDF.line);
-    doc.roundedRect(plotX, barY, plotWidth, barHeight, barHeight / 2, barHeight / 2, "F");
-    if (totalBarWidth > 0) {
-      const values = [employee.fresh, employee.soon, employee.overdue].map((value) => Math.max(0, value));
-      const amountTotal = values.reduce((sum, value) => sum + value, 0);
-      const colors = [[71, 85, 105], [217, 119, 6], [220, 38, 38]] as PdfColor[];
-      let cursor = plotX;
-      values.forEach((value, valueIndex) => {
-        if (value <= 0 || amountTotal <= 0) return;
-        const segmentWidth = totalBarWidth * value / amountTotal;
-        doc.setFillColor(...colors[valueIndex]);
-        doc.rect(cursor, barY, segmentWidth, barHeight, "F");
-        cursor += segmentWidth;
-      });
-    }
-    doc.setFont("Roboto", "bold");
-    setTextColor(doc, PDF.ink);
-    drawFittedText(doc, formatVND(employee.total), x + width - 3, baselineY, totalWidth, 5.5, "right", 4.5, true);
-  });
-}
-
-function drawDebtSummaryChart(
-  doc: PdfDoc,
-  x: number,
-  y: number,
-  width: number,
-  height: number,
-  buckets: { fresh: number; soon: number; overdue: number },
-  topCustomers: { customer: string; overdue: number }[],
-) {
-  chartFrame(doc, x, y, width, height, "Cơ cấu tuổi nợ & Top khách hàng");
-  const colors = [[71, 85, 105], [217, 119, 6], [220, 38, 38]] as PdfColor[];
-  const agingTotal = buckets.fresh + buckets.soon + buckets.overdue;
-  const shares = agingTotal > 0
-    ? [buckets.fresh, buckets.soon, buckets.overdue].map((value) => value / agingTotal * 100)
-    : [0, 0, 0];
-
-  doc.setFont("Roboto", "bold");
-  doc.setFontSize(5.8);
-  setTextColor(doc, PDF.slate);
-  doc.text("Cơ cấu tuổi nợ toàn công ty", x + 3, y + 15);
-  drawStackedBar(doc, x + 3, y + 18, width - 6, 5, [buckets.fresh, buckets.soon, buckets.overdue], colors);
-  drawLegendItem(doc, x + 3, y + 29, colors[0], `Mới ${percentLabel(shares[0])}`, width - 6);
-  drawLegendItem(doc, x + 3, y + 34, colors[1], `Sắp đến hạn ${percentLabel(shares[1])}`, width - 6);
-  drawLegendItem(doc, x + 3, y + 39, colors[2], `Quá hạn ${percentLabel(shares[2])}`, width - 6);
-
-  doc.setFont("Roboto", "bold");
-  setTextColor(doc, PDF.ink);
-  drawFittedText(doc, "Top 5 Khách hàng Nợ quá hạn", x + 3, y + 51, width - 6, 6, "left", 5.1);
-  const items = topCustomers.slice(0, 5);
-  if (!items.length) {
-    doc.setFont("Roboto", "normal");
-    doc.setFontSize(5.7);
-    setTextColor(doc, PDF.muted);
-    doc.text("Không có khoản quá hạn.", x + 3, y + 60);
-    return;
-  }
-  const maxOverdue = Math.max(1, ...items.map((item) => item.overdue));
-  const rowHeight = Math.min(6.5, Math.max(4.8, (height - 56) / 5));
-  const labelWidth = 25;
-  const amountWidth = 20;
-  const barX = x + 3 + labelWidth;
-  const barWidth = width - labelWidth - amountWidth - 10;
-  items.forEach((item, index) => {
-    const rowY = y + 56 + index * rowHeight;
-    doc.setFont("Roboto", "normal");
-    setTextColor(doc, PDF.slate);
-    drawFittedText(doc, item.customer, x + 3, rowY + rowHeight * 0.62, labelWidth - 1, 5.2, "left", 4.3, true);
-    doc.setFillColor(...PDF.line);
-    doc.roundedRect(barX, rowY + rowHeight * 0.3, barWidth, 1.5, 0.7, 0.7, "F");
-    doc.setFillColor(220, 38, 38);
-    const fillWidth = Math.max(0, barWidth * item.overdue / maxOverdue);
-    if (fillWidth > 0) doc.roundedRect(barX, rowY + rowHeight * 0.3, fillWidth, 1.5, 0.7, 0.7, "F");
-    doc.setFont("Roboto", "bold");
-    setTextColor(doc, PDF.red);
-    drawFittedText(doc, formatVND(item.overdue), x + width - 3, rowY + rowHeight * 0.62, amountWidth, 5.1, "right", 4.1, true);
-  });
 }
 
 // ---- Báo cáo Doanh số ----
@@ -550,139 +321,69 @@ export async function exportSalesReport(format: ExportFormat, d: SalesReportData
     return;
   }
   const employeeTotalPct = employeeTarget > 0 ? employeeNet / employeeTarget * 100 : 0;
-  const kpiStatus = d.target > 0 ? (d.pct >= 100 ? "Đạt KPI" : "Chưa đạt") : "Chưa đặt KPI";
-  const kpiTone = d.target > 0 && d.pct >= 100 ? "green" : "amber";
   const netGrossRatio = d.gross > 0 ? d.net / d.gross * 100 : 0;
   const { doc, autoTable } = await makePdf();
   const title = "BÁO CÁO KẾT QUẢ KINH DOANH";
-  const footerNote = "Báo cáo được trích xuất từ hệ thống VietCasa.";
-  const decoratedPages = new Set<number>();
-  const decoratePage = (pageNumber: number) => {
-    drawExecutiveHeader(doc, title, d.scopeLabel, d.periodLabel, exportedAt);
-    drawFooterNote(doc, pageNumber, footerNote);
-    decoratedPages.add(pageNumber);
-  };
-  decoratePage(1);
-
-  drawKpiCards(doc, 36, [
-    { label: "DT thuần Công ty", value: formatVND(d.net), note: "Nhân viên + trực tiếp Công ty", tone: "primary" },
-    { label: "Tổng doanh số gốc", value: formatVND(d.gross), note: "DT thuần / doanh số gốc: " + percentLabel(netGrossRatio) },
-    { label: "Số phiếu doanh số", value: d.count.toLocaleString("vi-VN"), note: "Tổng phiếu trong kỳ" },
-    {
-      label: "Hoàn thành KPI",
-      value: d.target > 0 ? percentLabel(d.pct) : "—",
-      note: "Mục tiêu: " + (d.target > 0 ? formatVND(d.target) : "Chưa đặt"),
-      badge: { text: kpiStatus, tone: kpiTone },
-    },
+  drawPageFrame(doc,title,d.scopeLabel,d.periodLabel,exportedAt,1);
+  const pct=d.target>0?safeNumber(d.pct):0, gap=3, chartY=60, chartH=107;
+  const widths: [number,number,number]=[113,75,79];
+  drawKpiCards(doc,[
+    {label:"DT thuần Công ty",value:formatVND(d.net),note:"Nhân viên + trực tiếp Công ty",tone:"orange"},
+    {label:"Tổng doanh số gốc",value:formatVND(d.gross),note:"Doanh số gốc",tone:"slate",pill:"Thực thu "+formatPercent(netGrossRatio),pillTone:"neutral"},
+    {label:"Số phiếu doanh số",value:safeNumber(d.count).toLocaleString("vi-VN"),note:"Số phiếu trong kỳ",tone:"slate",...(d.count>0?{pill:"TB / phiếu "+formatVND(d.net/d.count),pillTone:"neutral" as const}:{})},
+    {label:"Hoàn thành KPI",value:d.target>0?formatPercent(pct):"—",note:d.target>0?"Mục tiêu "+formatVND(d.target):"Chưa đặt mục tiêu",tone:"slate",pill:d.target<=0?"CHƯA ĐẶT KPI":pct>=100?"ĐẠT KPI":"CHƯA ĐẠT",pillTone:d.target<=0?"neutral":pct>=100?"green":"orange"}
   ]);
-
-  const chartY = 79;
-  const chartHeight = Math.min(146, Math.max(76, 24 + d.perEmp.length * 4));
-  const chartGap = 4;
-  const chartAvailableWidth = PDF.contentWidth - chartGap;
-  const leftChartWidth = chartAvailableWidth * 0.55;
-  const rightChartWidth = chartAvailableWidth - leftChartWidth;
-  drawSalesEmployeeChart(doc, PDF.margin, chartY, leftChartWidth, chartHeight, d.perEmp);
-  drawSalesRevenueChart(
-    doc,
-    PDF.margin + leftChartWidth + chartGap,
-    chartY,
-    rightChartWidth,
-    chartHeight,
-    employeeNet,
-    directCompanyNet,
-    d.net,
-    d.gross,
-  );
-
-  const body: string[][] = [];
-  const rowKinds: ("employee" | "employee-total" | "direct-total" | "company-total")[] = [];
-  d.perEmp.forEach((employee) => {
-    body.push([
-      employee.name,
-      employee.count.toLocaleString("vi-VN"),
-      formatVND(employee.sales),
-      employee.target > 0 ? formatVND(employee.target) : "—",
-      employee.target > 0 ? percentLabel(employee.pct) : "—",
-    ]);
-    rowKinds.push("employee");
+  const emps=[...d.perEmp].sort((a,b)=>safeNumber(b.sales)-safeNumber(a.sales)).slice(0,7);
+  let img=createCanvasChart(widths[0],chartH,"Hiệu suất & KPI theo nhân viên",(ctx,w,hh)=>{
+    const topY=58,base=336,plotH=base-topY,slot=(w-28)/Math.max(1,emps.length),max=Math.max(1,...emps.flatMap(e=>[safeNumber(e.sales),safeNumber(e.target)]));
+    if(!emps.length){canvasText(ctx,"Không có dữ liệu nhân viên trong kỳ",16,100,w-32);return;}
+    ctx.textAlign="center";
+    emps.forEach((e,i)=>{const x=14+slot*(i+.5),bw=Math.min(12,slot*.28),sh=safeNumber(e.sales)/max*plotH,th=safeNumber(e.target)/max*plotH;
+      if(e.target>0&&th>0){ctx.strokeStyle=hexColor(C.orange);ctx.setLineDash([3,2]);roundedRect(ctx,x-bw,base-th,bw,th,3);ctx.stroke();ctx.setLineDash([]);}
+      if(sh>0){ctx.fillStyle=hexColor(e.target>0&&e.pct>=100?C.green:C.slate);roundedRect(ctx,x,base-sh,bw,sh,3);ctx.fill();}
+      canvasText(ctx,formatCompactVND(e.sales),x,Math.max(52,base-sh-7),slot-2,"700 8px "+chartFontFamily);
+      ctx.font="500 8px "+chartFontFamily;const names=wrapCanvasText(ctx,e.name,slot-3,2);
+      names.forEach((t,j)=>canvasText(ctx,t,x,base+(j===0?15:27),slot-3,"500 8px "+chartFontFamily,hexColor(C.slate)));
+      const py=base+36,pw=Math.min(slot-4,34),pillH=18;ctx.fillStyle=e.target<=0?"#F3F4F6":e.pct>=100?"#DCFCE7":"#FFF4ED";roundedRect(ctx,x-pw/2,py,pw,pillH,8);
+      ctx.fill();canvasText(ctx,e.target>0?formatPercent(e.pct):"—",x,py+12,pw-3,"700 8px "+chartFontFamily,hexColor(e.target<=0?C.muted:e.pct>=100?C.green:C.orange));
+    });
+    ctx.textAlign="left";ctx.fillStyle=hexColor(C.slate);roundedRect(ctx,16,hh-29,9,7,3);ctx.fill();canvasText(ctx,"Thực hiện",31,hh-22,75,"500 8.5px "+chartFontFamily,hexColor(C.slate));
+    ctx.strokeStyle=hexColor(C.orange);ctx.lineWidth=1.4;ctx.setLineDash([4,3]);ctx.strokeRect(128,hh-29,9,7);ctx.setLineDash([]);canvasText(ctx,"KPI",143,hh-22,50,"500 8.5px "+chartFontFamily,hexColor(C.slate));
   });
-  body.push([
-    "Tổng DT thuần Nhân viên",
-    employeeCount.toLocaleString("vi-VN"),
-    formatVND(employeeNet),
-    formatVND(employeeTarget),
-    employeeTarget > 0 ? percentLabel(employeeTotalPct) : "—",
-  ]);
-  rowKinds.push("employee-total");
-  if (hasDirectCompanyNet) {
-    body.push(["DT thuần trực tiếp Công ty", "—", formatVND(directCompanyNet), "—", "—"]);
-    rowKinds.push("direct-total");
-  }
-  body.push([
-    "TỔNG DT THUẦN CÔNG TY",
-    d.count.toLocaleString("vi-VN"),
-    formatVND(d.net),
-    d.target > 0 ? formatVND(d.target) : "—",
-    d.target > 0 ? percentLabel(d.pct) : "—",
-  ]);
-  rowKinds.push("company-total");
-
-  const tableStartY = chartY + chartHeight + 7;
-  if (tableStartY > PDF.pageHeight - 48) {
-    doc.addPage();
-    decoratePage(doc.getNumberOfPages());
-  }
-  const startY = tableStartY > PDF.pageHeight - 48 ? 37 : tableStartY;
-  autoTable(doc, {
-    head: [["Nhân viên", "Số phiếu", "DT thuần NV", "Mục tiêu KPI", "Hoàn thành"]],
-    body,
-    startY,
-    margin: { top: 37, right: PDF.margin, bottom: 43, left: PDF.margin },
-    styles: {
-      font: "Roboto",
-      fontSize: 7.6,
-      textColor: PDF.ink,
-      lineColor: PDF.line,
-      lineWidth: 0.2,
-      cellPadding: 2.1,
-      valign: "middle",
-      overflow: "linebreak",
-      minCellHeight: 7,
-    },
-    headStyles: { font: "Roboto", fontStyle: "bold", fillColor: PDF.ink, textColor: [255, 255, 255], minCellHeight: 9 },
-    columnStyles: {
-      0: { cellWidth: 68, halign: "left" },
-      1: { cellWidth: 18, halign: "right" },
-      2: { cellWidth: 32, halign: "right" },
-      3: { cellWidth: 36, halign: "right" },
-      4: { cellWidth: 32, halign: "right" },
-    },
-    didParseCell: (data) => {
-      if (data.section !== "body") return;
-      const kind = rowKinds[data.row.index];
-      if (kind === "employee-total") {
-        data.cell.styles.fillColor = [248, 250, 252];
-        data.cell.styles.fontStyle = "bold";
-      } else if (kind === "direct-total") {
-        data.cell.styles.fillColor = [255, 247, 237];
-        data.cell.styles.textColor = [154, 52, 18];
-        data.cell.styles.fontStyle = "bold";
-      } else if (kind === "company-total") {
-        data.cell.styles.fillColor = [241, 245, 249];
-        data.cell.styles.textColor = PDF.ink;
-        data.cell.styles.fontStyle = "bold";
-        data.cell.styles.lineWidth = 0.45;
-      }
-    },
-    didDrawPage: (data) => {
-      if (!decoratedPages.has(data.pageNumber)) decoratePage(data.pageNumber);
-    },
+  if(img)doc.addImage(img,"PNG",MARGIN,chartY,widths[0],chartH);
+  img=createCanvasChart(widths[1],chartH,"Cơ cấu doanh thu thuần",(ctx,w)=>{
+    const a=safeNumber(employeeNet),b=safeNumber(directCompanyNet),sum=a+b,cx=w/2,cy=148;drawDonut(ctx,cx,cy,66,[a,b],[hexColor(C.slate),hexColor(C.orange)],22);
+    ctx.textAlign="center";canvasText(ctx,formatCompactVND(d.net),cx,cy-1,180,"700 17px "+chartFontFamily);canvasText(ctx,"DT thuần CTY",cx,cy+16,180,"400 9px "+chartFontFamily,hexColor(C.fresh));ctx.textAlign="left";
+    [[C.slate,"DT thuần Nhân viên",formatVND(a)+" · "+formatPercent(sum?a/sum*100:0),280],[C.orange,"DT thuần trực tiếp CTY",formatVND(b)+" · "+formatPercent(sum?b/sum*100:0),330]].forEach(([c,label,value,yy])=>{ctx.fillStyle=hexColor(c as PdfColor);roundedRect(ctx,18,Number(yy)-8,8,8,3);ctx.fill();canvasText(ctx,label,34,Number(yy),w-50,"700 10px "+chartFontFamily);canvasText(ctx,value,34,Number(yy)+14,w-50,"400 9px "+chartFontFamily,hexColor(C.slate));});
   });
-  const lastPage = doc.getNumberOfPages();
-  doc.setPage(lastPage);
-  drawSignatures(doc, ["Người lập biểu", "Ban Giám Đốc"]);
-  doc.save("Bao-cao-doanh-so-" + stamp() + ".pdf");
+  if(img)doc.addImage(img,"PNG",MARGIN+widths[0]+gap,chartY,widths[1],chartH);
+  img=createCanvasChart(widths[2],chartH,"KPI & thực thu",(ctx,w)=>{
+    const x=w/2,y=118;drawDonut(ctx,x,y,54,[d.target>0?pct:0,d.target>0?Math.max(0,100-pct):100],[hexColor(pct>=100?C.green:C.orange),hexColor(C.border)],13);
+    ctx.textAlign="center";canvasText(ctx,d.target>0?formatPercent(pct):"—",x,y+6,150,"700 22px "+chartFontFamily);
+    canvasText(ctx,d.target>0?"Mục tiêu "+formatCompactVND(d.target):"Chưa đặt mục tiêu",x,200,w-20,"400 9.5px "+chartFontFamily,hexColor(C.fresh));
+    const l=22,t=256,bw=w-44,ratio=safeNumber(d.gross)?Math.min(1,safeNumber(d.net)/safeNumber(d.gross)):0;ctx.textAlign="left";
+    canvasText(ctx,"Tỷ lệ thực thu",l,t-10,bw,"500 9.5px "+chartFontFamily,hexColor(C.slate));ctx.fillStyle="#F3F4F6";roundedRect(ctx,l,t,bw,16,8);ctx.fill();ctx.fillStyle=hexColor(C.orange);roundedRect(ctx,l,t,bw*ratio,16,8);ctx.fill();
+    canvasText(ctx,"DT thuần CTY  "+formatCompactVND(d.net),l,t+34,bw,"700 9.5px "+chartFontFamily);canvasText(ctx,"Doanh số gốc  "+formatCompactVND(d.gross),l,t+54,bw,"400 9.5px "+chartFontFamily,hexColor(C.fresh));canvasText(ctx,"Chênh lệch  "+formatCompactVND(Math.max(0,d.gross-d.net)),l,t+74,bw,"400 9.5px "+chartFontFamily,hexColor(C.slate));
+  });
+  if(img)doc.addImage(img,"PNG",MARGIN+widths[0]+widths[1]+gap*2,chartY,widths[2],chartH);
+  const met=d.perEmp.filter(e=>e.target>0&&e.pct>=100).length,leader=emps[0];
+  drawInsight(doc,"Điểm nhấn: "+(leader?leader.name+" dẫn đầu với "+formatCompactVND(leader.sales)+" ("+formatPercent(d.net>0?leader.sales/d.net*100:0)+")":"chưa có doanh số nhân viên")+" · "+met+"/"+d.perEmp.length+" nhân viên đạt KPI · Khoảng cách mục tiêu: "+formatVND(Math.max(0,d.target-d.net))+".");
+  doc.addPage();
+  const body:string[][]=[],kinds:string[]=[];
+  d.perEmp.forEach(e=>{body.push([e.name,safeNumber(e.count).toLocaleString("vi-VN"),formatVND(e.sales),formatPercent(d.net>0?e.sales/d.net*100:0),e.target>0?formatVND(e.target):"—",e.target>0?formatPercent(e.pct):"—"]);kinds.push("emp");});
+  body.push(["Tổng DT thuần Nhân viên",employeeCount.toLocaleString("vi-VN"),formatVND(employeeNet),formatPercent(d.net>0?employeeNet/d.net*100:0),formatVND(employeeTarget),employeeTarget>0?formatPercent(employeeTotalPct):"—"]);kinds.push("employee-total");
+  if(hasDirectCompanyNet){body.push(["DT thuần trực tiếp Công ty","—",formatVND(directCompanyNet),formatPercent(d.net>0?directCompanyNet/d.net*100:0),"—","—"]);kinds.push("direct-total");}
+  body.push(["TỔNG DT THUẦN CÔNG TY",safeNumber(d.count).toLocaleString("vi-VN"),formatVND(d.net),"100,0%",d.target>0?formatVND(d.target):"—",d.target>0?formatPercent(d.pct):"—"]);kinds.push("company-total");
+  autoTable(doc,{head:[["Nhân viên","Số phiếu","DT thuần NV","Tỷ trọng CTY","Mục tiêu KPI","Hoàn thành"]],body,tableWidth:CONTENT_W,margin:{left:MARGIN,right:MARGIN,top:28,bottom:16},
+    styles:{font:"Roboto",fontSize:7,textColor:C.charcoal,lineColor:C.border,lineWidth:.2,cellPadding:2,valign:"middle",overflow:"linebreak",minCellHeight:7},
+    headStyles:{font:"Roboto",fontStyle:"bold",fillColor:C.charcoal,textColor:C.white,minCellHeight:9,halign:"right"},
+    columnStyles:{0:{cellWidth:83,halign:"left"},1:{cellWidth:24,halign:"right"},2:{cellWidth:46,halign:"right"},3:{cellWidth:28,halign:"right"},4:{cellWidth:46,halign:"right"},5:{cellWidth:46,halign:"right"}},
+    willDrawPage:(hook)=>drawPageFrame(doc,title,d.scopeLabel,d.periodLabel,exportedAt,hook.pageNumber),
+    didParseCell:hook=>{if(hook.section==="head"&&hook.column.index===0)hook.cell.styles.halign="left";if(hook.section!=="body")return;const k=kinds[hook.row.index];if(k==="employee-total"){hook.cell.styles.fillColor=[244,244,245];hook.cell.styles.fontStyle="bold";}else if(k==="direct-total"){hook.cell.styles.fillColor=C.softOrange;hook.cell.styles.fontStyle="bold";}else if(k==="company-total"){hook.cell.styles.fillColor=[244,244,245];hook.cell.styles.fontStyle="bold";}},
+    didDrawCell:hook=>{if(hook.section!=="body")return;if(kinds[hook.row.index]==="company-total"&&hook.column.index===0){doc.setDrawColor(...C.orange);doc.setLineWidth(.9);doc.line(MARGIN,hook.cell.y,MARGIN+CONTENT_W,hook.cell.y);}
+      if(hook.column.index===5&&hook.row.index<d.perEmp.length){const emp=d.perEmp[hook.row.index];if(emp&&emp.target>0&&Number.isFinite(emp.pct)){const x=hook.cell.x+3,y=hook.cell.y+hook.cell.height-2.2,w=Math.max(0,hook.cell.width-6),fill=w*Math.min(1,Math.max(0,emp.pct/100));doc.setFillColor(...C.border);if(w>0)doc.roundedRect(x,y,w,1.1,.5,.5,"F");if(fill>0){doc.setFillColor(...(emp.pct>=100?C.green:C.orange));doc.roundedRect(x,y,fill,1.1,.5,.5,"F");}}}
+    }});
+  doc.setPage(doc.getNumberOfPages());drawSignatures(doc,["Người lập biểu","Ban Giám Đốc"],title,d.scopeLabel,d.periodLabel,exportedAt);stampFooters(doc);doc.save("Bao-cao-doanh-so-"+stamp()+".pdf");
 }
 
 // ---- Báo cáo Công nợ ----
@@ -743,167 +444,78 @@ export async function exportDebtReport(format: ExportFormat, d: DebtReportData) 
     writeFile(wb, `${base}.xlsx`);
     return;
   }
-  const exportedAt = new Intl.DateTimeFormat("vi-VN", { dateStyle: "short", timeStyle: "short" }).format(new Date());
-  const { doc, autoTable } = await makePdf();
-  const title = "BÁO CÁO CÔNG NỢ PHẢI THU";
-  const footerNote = "Công nợ phản ánh số còn phải thu theo phạm vi báo cáo. - Hệ thống VietCasa.";
-  const decoratedPages = new Set<number>();
-  const decoratePage = (pageNumber: number) => {
-    drawExecutiveHeader(doc, title, d.scopeLabel, d.periodLabel, exportedAt);
-    drawFooterNote(doc, pageNumber, footerNote);
-    decoratedPages.add(pageNumber);
-  };
-  decoratePage(1);
-
-  const overduePercent = d.totalDebt > 0 ? d.totalOverdue / d.totalDebt * 100 : 0;
-  drawKpiCards(doc, 36, [
-    { label: "Tổng công nợ phải thu", value: formatVND(d.totalDebt), tone: "primary" },
-    { label: "Công nợ mới", value: formatVND(totals.fresh), note: "Trong hạn" },
-    { label: "Sắp đến hạn (<7 ngày)", value: formatVND(d.totalSoon), tone: "amber" },
-    {
-      label: "Quá hạn",
-      value: formatVND(d.totalOverdue),
-      tone: "red",
-      badge: { text: percentLabel(overduePercent) + " tỷ trọng quá hạn", tone: "red" },
-    },
+  const exportedAt = new Intl.DateTimeFormat("vi-VN",{dateStyle:"short",timeStyle:"short"}).format(new Date());
+  const {doc,autoTable}=await makePdf(),title="BÁO CÁO CÔNG NỢ PHẢI THU";
+  const debtTotals=d.groups.reduce((a,g)=>{g.rows.forEach(r=>{a.fresh+=safeNumber(r.fresh);a.soon+=safeNumber(r.soon);a.overdue+=safeNumber(r.overdue);});return a;},{fresh:0,soon:0,overdue:0});
+  const debt=safeNumber(d.totalDebt), pct=(v:number)=>debt>0?v/debt*100:0;
+  drawPageFrame(doc,title,d.scopeLabel,d.periodLabel,exportedAt,1);
+  drawKpiCards(doc,[
+    {label:"Tổng công nợ phải thu",value:formatVND(d.totalDebt),note:"Số dư theo phạm vi báo cáo",tone:"orange"},
+    {label:"Công nợ mới",value:formatVND(debtTotals.fresh),note:"Trong hạn",tone:"slate",pill:formatPercent(pct(debtTotals.fresh))+" tổng nợ",pillTone:"neutral"},
+    {label:"Sắp đến hạn (<7 ngày)",value:formatVND(d.totalSoon),note:"Cần ưu tiên theo dõi",tone:"amber",pill:formatPercent(pct(d.totalSoon))+" tổng nợ",pillTone:"amber"},
+    {label:"Quá hạn",value:formatVND(d.totalOverdue),note:"Cần xử lý thu hồi",tone:"red",pill:formatPercent(pct(d.totalOverdue))+" tổng nợ",pillTone:"red"}
   ]);
-
-  const employeeAging = d.groups.map((group) => {
-    const bucket = group.rows.reduce(
-      (sum, row) => ({ fresh: sum.fresh + row.fresh, soon: sum.soon + row.soon, overdue: sum.overdue + row.overdue }),
-      { fresh: 0, soon: 0, overdue: 0 },
-    );
-    return { name: group.employee, ...bucket, total: bucket.fresh + bucket.soon + bucket.overdue };
-  }).sort((a, b) => b.total - a.total);
-
-  const customersByName = new Map<string, number>();
-  d.groups.forEach((group) => {
-    group.rows.forEach((row) => {
-      const customer = row.customer.trim() || "Khách hàng chưa đặt tên";
-      customersByName.set(customer, (customersByName.get(customer) ?? 0) + row.overdue);
+  const chartY=60,chartH=107,gap=3;
+  const widths: [number,number,number]=[105,70,92];
+  const empAging=d.groups.map(g=>{const x=g.rows.reduce((a,r)=>({fresh:a.fresh+safeNumber(r.fresh),soon:a.soon+safeNumber(r.soon),overdue:a.overdue+safeNumber(r.overdue)}),{fresh:0,soon:0,overdue:0});return {name:g.employee,...x,total:x.fresh+x.soon+x.overdue};}).sort((a,b)=>b.total-a.total);
+  const customers=new Map<string,number>();d.groups.forEach(g=>g.rows.forEach(r=>{const n=String(r.customer??"").trim()||"Khách hàng chưa đặt tên";customers.set(n,(customers.get(n)||0)+safeNumber(r.overdue));}));
+  const top=Array.from(customers,([customer,overdue])=>({customer,overdue})).filter(x=>x.overdue>0).sort((a,b)=>b.overdue-a.overdue).slice(0,5);
+  let img=createCanvasChart(widths[0],chartH,"Tuổi nợ theo nhân viên",(ctx,w,h)=>{
+    const list=empAging.slice(0,8),topY=58,base=342,plotH=base-topY,slot=(w-28)/Math.max(1,list.length),max=Math.max(1,...list.map(e=>e.total));
+    if(!list.length){canvasText(ctx,"Không có dữ liệu công nợ",16,100,w-32);return;}
+    ctx.textAlign="center";
+    list.forEach((e,i)=>{const x=14+slot*(i+.5),bw=Math.min(19,slot*.58),totalH=e.total/max*plotH;let y=base;
+      [[e.fresh,C.fresh],[e.soon,C.amber],[e.overdue,C.red]].forEach(([v,c])=>{const sh=safeNumber(v)/max*plotH;if(sh>0){y-=sh;ctx.fillStyle=hexColor(c as PdfColor);roundedRect(ctx,x-bw/2,y,bw,sh,3);ctx.fill();}});
+      canvasText(ctx,formatCompactVND(e.total),x,Math.max(52,base-totalH-6),slot,"700 7.5px "+chartFontFamily);
+      ctx.font="500 8px "+chartFontFamily;const names=wrapCanvasText(ctx,e.name,slot,2);
+      names.forEach((t,j)=>canvasText(ctx,t,x,base+(j===0?14:26),slot,"500 8px "+chartFontFamily,hexColor(C.slate)));
+    });
+    ctx.textAlign="left";[["Mới",C.fresh],["Sắp đến hạn",C.amber],["Quá hạn",C.red]].forEach(([t,c],i)=>{const x=14+i*122;ctx.fillStyle=hexColor(c as PdfColor);roundedRect(ctx,x,h-22,9,7,3);ctx.fill();canvasText(ctx,t,x+15,h-14,100,"500 8.5px "+chartFontFamily,hexColor(C.slate));});
+  });
+  if(img)doc.addImage(img,"PNG",MARGIN,chartY,widths[0],chartH);
+  img=createCanvasChart(widths[1],chartH,"Cơ cấu công nợ",(ctx,w)=>{
+    const vals=[debtTotals.fresh,debtTotals.soon,debtTotals.overdue],sum=vals.reduce((a,b)=>a+b,0),cx=w/2,cy=142;
+    drawDonut(ctx,cx,cy,60,vals,[hexColor(C.fresh),hexColor(C.amber),hexColor(C.red)],22);ctx.textAlign="center";canvasText(ctx,formatPercent(sum?debtTotals.overdue/sum*100:0),cx,cy-1,150,"700 18px "+chartFontFamily);canvasText(ctx,"quá hạn",cx,cy+16,150,"400 9px "+chartFontFamily,hexColor(C.fresh));
+    const names=["Mới","Sắp đến hạn","Quá hạn"],colors=[C.fresh,C.amber,C.red],positions=[266,312,358];ctx.textAlign="left";
+    names.forEach((n,i)=>{const yy=positions[i]??266,amount=vals[i]??0;ctx.fillStyle=hexColor(colors[i]??C.border);roundedRect(ctx,16,yy-8,8,8,3);ctx.fill();canvasText(ctx,n,32,yy,w-44,"700 10px "+chartFontFamily);canvasText(ctx,formatVND(amount)+" · "+formatPercent(sum?amount/sum*100:0),32,yy+14,w-44,"400 9px "+chartFontFamily,hexColor(C.slate));});
+  });
+  if(img)doc.addImage(img,"PNG",MARGIN+widths[0]+gap,chartY,widths[1],chartH);
+  img=createCanvasChart(widths[2],chartH,"Top 5 khách hàng quá hạn",(ctx,w,h)=>{
+    if(!top.length){canvasText(ctx,"Không có khoản quá hạn",16,55,w-32);return;}
+    const max=Math.max(1,...top.map(x=>x.overdue)),startY=48,rowH=Math.min(72,(h-60)/Math.max(1,top.length));
+    top.forEach((item,i)=>{const yy=startY+i*rowH,label=shortenCustomerForChart(item.customer);ctx.textAlign="left";canvasText(ctx,label,14,yy+10,w-28,"700 9.5px "+chartFontFamily);
+      const barW=w-30,barY=yy+17;ctx.fillStyle="#F3F4F6";roundedRect(ctx,14,barY,barW,11,5.5);ctx.fill();const fillW=barW*item.overdue/max;if(fillW>0){ctx.fillStyle=hexColor(C.red);roundedRect(ctx,14,barY,fillW,11,5.5);ctx.fill();}
+      ctx.textAlign="left";canvasText(ctx,formatVND(item.overdue),14,yy+44,w-150,"700 8.5px "+chartFontFamily,hexColor(C.red));
+      ctx.textAlign="right";canvasText(ctx,formatPercent(d.totalOverdue>0?item.overdue/d.totalOverdue*100:0)+" tổng quá hạn",w-16,yy+44,132,"400 8px "+chartFontFamily,hexColor(C.slate));
     });
   });
-  const topCustomers = Array.from(customersByName, ([customer, overdue]) => ({ customer, overdue }))
-    .filter((customer) => customer.overdue > 0)
-    .sort((a, b) => b.overdue - a.overdue)
-    .slice(0, 5);
-
-  const chartY = 79;
-  const chartHeight = Math.min(146, Math.max(96, 26 + employeeAging.length * 4));
-  const chartGap = 4;
-  const chartAvailableWidth = PDF.contentWidth - chartGap;
-  const leftChartWidth = chartAvailableWidth * 0.55;
-  const rightChartWidth = chartAvailableWidth - leftChartWidth;
-  drawDebtEmployeeChart(doc, PDF.margin, chartY, leftChartWidth, chartHeight, employeeAging);
-  drawDebtSummaryChart(
-    doc,
-    PDF.margin + leftChartWidth + chartGap,
-    chartY,
-    rightChartWidth,
-    chartHeight,
-    { fresh: totals.fresh, soon: totals.soon, overdue: totals.overdue },
-    topCustomers,
-  );
-
-  const body: (string | { content: string; colSpan: number })[][] = [];
-  const rowMetadata: { kind: "detail" | "subtotal" | "grand-total"; amounts: [number, number, number, number] }[] = [];
-  d.groups.forEach((group) => {
-    const groupTotals = group.rows.reduce(
-      (sum, row) => ({ fresh: sum.fresh + row.fresh, soon: sum.soon + row.soon, overdue: sum.overdue + row.overdue }),
-      { fresh: 0, soon: 0, overdue: 0 },
-    );
-    group.rows.forEach((row, index) => {
-      const rowTotal = row.fresh + row.soon + row.overdue;
-      body.push([
-        index === 0 ? group.employee : "",
-        row.customer,
-        formatVND(row.fresh),
-        formatVND(row.soon),
-        formatVND(row.overdue),
-        formatVND(rowTotal),
-      ]);
-      rowMetadata.push({ kind: "detail", amounts: [row.fresh, row.soon, row.overdue, rowTotal] });
-    });
-    const groupTotal = groupTotals.fresh + groupTotals.soon + groupTotals.overdue;
-    body.push([
-      { content: "Cộng — " + group.employee, colSpan: 2 },
-      formatVND(groupTotals.fresh),
-      formatVND(groupTotals.soon),
-      formatVND(groupTotals.overdue),
-      formatVND(groupTotal),
-    ]);
-    rowMetadata.push({ kind: "subtotal", amounts: [groupTotals.fresh, groupTotals.soon, groupTotals.overdue, groupTotal] });
+  if(img)doc.addImage(img,"PNG",MARGIN+widths[0]+widths[1]+gap*2,chartY,widths[2],chartH);
+  const totalEmp=empAging.reduce((a,e)=>a+e.total,0),largestEmp=empAging[0],largestCustomer=top[0];
+  drawInsight(doc,"Điểm nhấn: "+(largestCustomer?shortenCustomerForChart(largestCustomer.customer)+" chiếm "+formatPercent(d.totalOverdue>0?largestCustomer.overdue/d.totalOverdue*100:0)+" nợ quá hạn":"không có khoản quá hạn")+" · "+(largestEmp?largestEmp.name+" đang nắm "+formatPercent(totalEmp?largestEmp.total/totalEmp*100:0)+" tổng công nợ":"chưa có công nợ theo nhân viên")+".");
+  doc.addPage();
+  type DebtRowMeta={kind:"group"|"detail"|"subtotal"|"grand";amounts:number[]};
+  const body:(string|{content:string;colSpan:number})[][]=[],meta:DebtRowMeta[]=[];
+  d.groups.forEach(g=>{
+    body.push([{content:"NHÂN VIÊN · "+g.employee,colSpan:6}]);meta.push({kind:"group",amounts:[]});
+    const sum=g.rows.reduce((a,r)=>({fresh:a.fresh+safeNumber(r.fresh),soon:a.soon+safeNumber(r.soon),overdue:a.overdue+safeNumber(r.overdue)}),{fresh:0,soon:0,overdue:0});
+    g.rows.forEach(r=>{const total=safeNumber(r.fresh)+safeNumber(r.soon)+safeNumber(r.overdue);body.push([r.customer,formatVND(r.fresh),formatVND(r.soon),formatVND(r.overdue),formatVND(total),formatPercent(debt>0?total/debt*100:0)]);meta.push({kind:"detail",amounts:[safeNumber(r.fresh),safeNumber(r.soon),safeNumber(r.overdue),total]});});
+    const subtotal=sum.fresh+sum.soon+sum.overdue;body.push([{content:"Cộng — "+g.employee,colSpan:1},formatVND(sum.fresh),formatVND(sum.soon),formatVND(sum.overdue),formatVND(subtotal),formatPercent(debt>0?subtotal/debt*100:0)]);meta.push({kind:"subtotal",amounts:[sum.fresh,sum.soon,sum.overdue,subtotal]});
   });
-  body.push([
-    { content: "TỔNG CỘNG", colSpan: 2 },
-    formatVND(totals.fresh),
-    formatVND(totals.soon),
-    formatVND(totals.overdue),
-    formatVND(d.totalDebt),
-  ]);
-  rowMetadata.push({ kind: "grand-total", amounts: [totals.fresh, totals.soon, totals.overdue, d.totalDebt] });
-
-  const tableStartY = chartY + chartHeight + 7;
-  if (tableStartY > PDF.pageHeight - 48) {
-    doc.addPage();
-    decoratePage(doc.getNumberOfPages());
-  }
-  const startY = tableStartY > PDF.pageHeight - 48 ? 37 : tableStartY;
-  autoTable(doc, {
-    head: [["Nhân viên", "Khách hàng / Công trình", "Công nợ mới", "Sắp đến hạn", "Quá hạn", "Tổng"]],
-    body,
-    startY,
-    margin: { top: 37, right: PDF.margin, bottom: 43, left: PDF.margin },
-    styles: {
-      font: "Roboto",
-      fontSize: 6.8,
-      textColor: PDF.ink,
-      lineColor: PDF.line,
-      lineWidth: 0.2,
-      cellPadding: 1.9,
-      valign: "middle",
-      overflow: "linebreak",
-      minCellHeight: 7,
+  body.push([{content:"TỔNG CỘNG",colSpan:1},formatVND(debtTotals.fresh),formatVND(debtTotals.soon),formatVND(debtTotals.overdue),formatVND(d.totalDebt),debt>0?formatPercent(100):"0,0%"]);meta.push({kind:"grand",amounts:[debtTotals.fresh,debtTotals.soon,debtTotals.overdue,debt]});
+  autoTable(doc,{head:[["Khách hàng / Công trình","Công nợ mới","Sắp đến hạn","Quá hạn","Tổng cộng","% Tỷ trọng"]],body,tableWidth:CONTENT_W,margin:{left:MARGIN,right:MARGIN,top:28,bottom:16},rowPageBreak:"avoid",
+    styles:{font:"Roboto",fontSize:6.8,textColor:C.charcoal,lineColor:C.border,lineWidth:.2,cellPadding:1.8,valign:"middle",overflow:"linebreak",minCellHeight:7},
+    headStyles:{font:"Roboto",fontStyle:"bold",fillColor:C.charcoal,textColor:C.white,minCellHeight:9,halign:"right"},
+    columnStyles:{0:{cellWidth:113,halign:"left"},1:{cellWidth:34,halign:"right"},2:{cellWidth:34,halign:"right"},3:{cellWidth:34,halign:"right"},4:{cellWidth:36,halign:"right"},5:{cellWidth:22,halign:"right"}},
+    willDrawPage:(hook)=>drawPageFrame(doc,title,d.scopeLabel,d.periodLabel,exportedAt,hook.pageNumber),
+    didParseCell:hook=>{
+      if(hook.section==="head"&&hook.column.index===0)hook.cell.styles.halign="left";
+      if(hook.section!=="body")return;const m=meta[hook.row.index];if(!m)return;
+      if(m.kind==="group"){hook.cell.styles.fillColor=[244,244,245];hook.cell.styles.fontStyle="bold";hook.cell.styles.halign="left";}
+      if(m.kind==="subtotal"){hook.cell.styles.fillColor=[250,250,250];hook.cell.styles.fontStyle="bold";}
+      if(m.kind==="grand"){hook.cell.styles.fillColor=[244,244,245];hook.cell.styles.fontStyle="bold";}
+      if(hook.column.index>=1&&hook.column.index<=4){const n=m.amounts[hook.column.index-1];if(n===0)hook.cell.styles.textColor=C.muted;else if(hook.column.index===2)hook.cell.styles.textColor=C.amber;else if(hook.column.index===3){hook.cell.styles.textColor=C.red;hook.cell.styles.fontStyle="bold";}}
     },
-    headStyles: { font: "Roboto", fontStyle: "bold", fillColor: PDF.ink, textColor: [255, 255, 255], minCellHeight: 9 },
-    columnStyles: {
-      0: { cellWidth: 25, halign: "left" },
-      1: { cellWidth: 53, halign: "left" },
-      2: { cellWidth: 27, halign: "right" },
-      3: { cellWidth: 27, halign: "right" },
-      4: { cellWidth: 27, halign: "right" },
-      5: { cellWidth: 27, halign: "right" },
-    },
-    rowPageBreak: "avoid",
-    didParseCell: (data) => {
-      if (data.section !== "body") return;
-      const metadata = rowMetadata[data.row.index];
-      if (!metadata) return;
-      if (metadata.kind === "subtotal" || metadata.kind === "grand-total") {
-        data.cell.styles.fillColor = metadata.kind === "grand-total" ? [241, 245, 249] : [248, 250, 252];
-        data.cell.styles.fontStyle = "bold";
-        if (data.column.index === 0) {
-          data.cell.styles.halign = "left";
-        }
-      }
-      if (data.column.index >= 2) {
-        const amount = metadata.amounts[data.column.index - 2];
-        if (amount === 0) {
-          data.cell.styles.textColor = [148, 163, 184];
-        } else if (data.column.index === 4 && amount > 0) {
-          data.cell.styles.textColor = [185, 28, 28];
-          data.cell.styles.fontStyle = "bold";
-        } else if (data.column.index === 3 && amount > 0) {
-          data.cell.styles.textColor = [180, 83, 9];
-        }
-      }
-    },
-    didDrawPage: (data) => {
-      if (!decoratedPages.has(data.pageNumber)) decoratePage(data.pageNumber);
-    },
+    didDrawCell:hook=>{if(hook.section==="body"&&meta[hook.row.index]?.kind==="group"&&hook.column.index===0){doc.setDrawColor(...C.orange);doc.setLineWidth(1);doc.line(hook.cell.x,hook.cell.y,hook.cell.x,hook.cell.y+hook.cell.height);}}
   });
-  const lastPage = doc.getNumberOfPages();
-  doc.setPage(lastPage);
-  drawSignatures(doc, ["Người lập biểu", "Kế toán công nợ", "Ban Giám Đốc"]);
-  doc.save("Bao-cao-cong-no-" + stamp() + ".pdf");
+  doc.setPage(doc.getNumberOfPages());drawSignatures(doc,["Người lập biểu","Kế toán công nợ","Ban Giám Đốc"],title,d.scopeLabel,d.periodLabel,exportedAt);stampFooters(doc);doc.save("Bao-cao-cong-no-"+stamp()+".pdf");
 }
