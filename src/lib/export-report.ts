@@ -415,32 +415,35 @@ export interface DebtReportData {
 
 export async function exportDebtReport(format: ExportFormat, d: DebtReportData) {
   const head = ["Nhân viên", "Khách hàng / Công trình", "Công nợ mới", "Sắp đến hạn", "Quá hạn", "Tổng"];
+  const reportGroups = d.groups.map((g) => ({ ...g, rows: g.rows.map((r) => ({ ...r, fresh: safeNumber(r.fresh), soon: safeNumber(r.soon), overdue: safeNumber(r.overdue) })).filter((r) => safeNumber(r.fresh + r.soon + r.overdue) > 0) })).filter((g) => g.rows.length > 0);
+  const debtTotals = reportGroups.reduce((a, g) => { g.rows.forEach((r) => { a.fresh = safeNumber(a.fresh + safeNumber(r.fresh)); a.soon = safeNumber(a.soon + safeNumber(r.soon)); a.overdue = safeNumber(a.overdue + safeNumber(r.overdue)); }); return a; }, { fresh: 0, soon: 0, overdue: 0 });
+  const debt = safeNumber(debtTotals.fresh + debtTotals.soon + debtTotals.overdue);
+  const pct = (v: number) => debt > 0 ? v / debt * 100 : 0;
   const rows: string[][] = [];
-  for (const g of d.groups) {
+  for (const g of reportGroups) {
     g.rows.forEach((r, i) => {
-      rows.push([i === 0 ? g.employee : "", r.customer, formatVND(r.fresh), formatVND(r.soon), formatVND(r.overdue), formatVND(r.fresh + r.soon + r.overdue)]);
+      rows.push([i === 0 ? g.employee : "", r.customer, formatVND(safeNumber(r.fresh)), formatVND(safeNumber(r.soon)), formatVND(safeNumber(r.overdue)), formatVND(safeNumber(r.fresh + r.soon + r.overdue))]);
     });
   }
   // Dòng "Tổng" cuối bảng: cộng dồn theo chiều dọc cho mọi cột số tiền.
-  const totals = d.groups.reduce(
+  const totals = reportGroups.reduce(
     (acc, g) => {
       for (const r of g.rows) {
-        acc.fresh += r.fresh;
-        acc.soon += r.soon;
-        acc.overdue += r.overdue;
+        acc.fresh = safeNumber(acc.fresh + safeNumber(r.fresh));
+        acc.soon = safeNumber(acc.soon + safeNumber(r.soon));
+        acc.overdue = safeNumber(acc.overdue + safeNumber(r.overdue));
       }
       return acc;
     },
     { fresh: 0, soon: 0, overdue: 0 },
   );
-  rows.push(["Tổng", "", formatVND(totals.fresh), formatVND(totals.soon), formatVND(totals.overdue), formatVND(totals.fresh + totals.soon + totals.overdue)]);
+  rows.push(["Tổng", "", formatVND(safeNumber(totals.fresh)), formatVND(safeNumber(totals.soon)), formatVND(safeNumber(totals.overdue)), formatVND(safeNumber(totals.fresh + totals.soon + totals.overdue))]);
   const summary: [string, string][] = [
     ["Phạm vi", d.scopeLabel],
     ["Kỳ báo cáo", d.periodLabel],
-    ["Tổng công nợ phải thu", formatVND(d.totalDebt)],
-    ["Sắp đến hạn (<7 ngày)", formatVND(d.totalSoon)],
-    ["Quá hạn", formatVND(d.totalOverdue)],
-    ["Ghi chú", "Thừa tiền ghi âm trong cột Công nợ mới; không có cột tín dụng riêng."],
+    ["Tổng công nợ phải thu", formatVND(debt)],
+    ["Sắp đến hạn (<7 ngày)", formatVND(safeNumber(debtTotals.soon))],
+    ["Quá hạn", formatVND(safeNumber(debtTotals.overdue))],
   ];
   const base = `Bao-cao-cong-no-${stamp()}`;
   if (format === "xlsx") {
@@ -453,20 +456,17 @@ export async function exportDebtReport(format: ExportFormat, d: DebtReportData) 
   }
   const exportedAt = new Intl.DateTimeFormat("vi-VN",{dateStyle:"short",timeStyle:"short"}).format(new Date());
   const {doc,autoTable}=await makePdf(),title="BÁO CÁO CÔNG NỢ PHẢI THU";
-  const debtTotals=d.groups.reduce((a,g)=>{g.rows.forEach(r=>{a.fresh+=signedNumber(r.fresh);a.soon+=signedNumber(r.soon);a.overdue+=signedNumber(r.overdue);});return a;},{fresh:0,soon:0,overdue:0});
-  const debt=signedNumber(d.totalDebt), pct=(v:number)=>debt!==0?v/debt*100:0;
   drawPageFrame(doc,title,d.scopeLabel,d.periodLabel,exportedAt,1);
   drawKpiCards(doc,[
-    {label:"Tổng công nợ phải thu",value:formatVND(d.totalDebt),note:"Số dư theo phạm vi báo cáo",tone:"orange"},
+    {label:"Tổng công nợ phải thu",value:formatVND(debt),note:"Số dư theo phạm vi báo cáo",tone:"orange"},
     {label:"Công nợ mới",value:formatVND(debtTotals.fresh),note:"Trong hạn",tone:"slate",pill:formatPercent(pct(debtTotals.fresh))+" tổng nợ",pillTone:"neutral"},
-    {label:"Sắp đến hạn (<7 ngày)",value:formatVND(d.totalSoon),note:"Cần ưu tiên theo dõi",tone:"amber",pill:formatPercent(pct(d.totalSoon))+" tổng nợ",pillTone:"amber"},
-    {label:"Quá hạn",value:formatVND(d.totalOverdue),note:"Cần xử lý thu hồi",tone:"red",pill:formatPercent(pct(d.totalOverdue))+" tổng nợ",pillTone:"red"}
+    {label:"Sắp đến hạn (<7 ngày)",value:formatVND(safeNumber(debtTotals.soon)),note:"Cần ưu tiên theo dõi",tone:"amber",pill:formatPercent(pct(safeNumber(debtTotals.soon)))+" tổng nợ",pillTone:"amber"},
+    {label:"Quá hạn",value:formatVND(safeNumber(debtTotals.overdue)),note:"Cần xử lý thu hồi",tone:"red",pill:formatPercent(pct(safeNumber(debtTotals.overdue)))+" tổng nợ",pillTone:"red"}
   ]);
   const chartY=60,chartH=107,gap=3;
   const widths: [number,number,number]=[105,70,92];
-  const empAging=d.groups.map(g=>{const x=g.rows.reduce((a,r)=>({fresh:a.fresh+safeNumber(r.fresh),soon:a.soon+safeNumber(r.soon),overdue:a.overdue+safeNumber(r.overdue)}),{fresh:0,soon:0,overdue:0});return {name:g.employee,...x,total:x.fresh+x.soon+x.overdue};}).sort((a,b)=>b.total-a.total);
-  const chartDebtTotals=d.groups.reduce((a,g)=>{g.rows.forEach(r=>{a.fresh+=safeNumber(r.fresh);a.soon+=safeNumber(r.soon);a.overdue+=safeNumber(r.overdue);});return a;},{fresh:0,soon:0,overdue:0});
-  const customers=new Map<string,number>();d.groups.forEach(g=>g.rows.forEach(r=>{const n=String(r.customer??"").trim()||"Khách hàng chưa đặt tên";customers.set(n,(customers.get(n)||0)+signedNumber(r.overdue));}));
+  const empAging=reportGroups.map(g=>{const x=g.rows.reduce((a,r)=>({fresh:a.fresh+safeNumber(r.fresh),soon:a.soon+safeNumber(r.soon),overdue:a.overdue+safeNumber(r.overdue)}),{fresh:0,soon:0,overdue:0});return {name:g.employee,...x,total:x.fresh+x.soon+x.overdue};}).sort((a,b)=>b.total-a.total);
+  const customers=new Map<string,number>();reportGroups.forEach(g=>g.rows.forEach(r=>{const n=String(r.customer??"").trim()||"Khách hàng chưa đặt tên";customers.set(n,safeNumber((customers.get(n)||0)+safeNumber(r.overdue)));}));
   const top=Array.from(customers,([customer,overdue])=>({customer,overdue})).filter(x=>x.overdue>0).sort((a,b)=>b.overdue-a.overdue).slice(0,5);
   let img=createCanvasChart(widths[0],chartH,"Tuổi nợ theo nhân viên",(ctx,w,h)=>{
     const list=empAging.slice(0,8),topY=58,base=342,plotH=base-topY,slot=(w-28)/Math.max(1,list.length),max=Math.max(1,...list.map(e=>e.total));
@@ -481,8 +481,8 @@ export async function exportDebtReport(format: ExportFormat, d: DebtReportData) 
     ctx.textAlign="left";[["Mới",C.fresh],["Sắp đến hạn",C.amber],["Quá hạn",C.red]].forEach(([t,c],i)=>{const x=14+i*122;ctx.fillStyle=hexColor(c as PdfColor);roundedRect(ctx,x,h-22,9,7,3);ctx.fill();canvasText(ctx,t,x+15,h-14,100,"500 8.5px "+chartFontFamily,hexColor(C.slate));});
   });
   if(img)doc.addImage(img,"PNG",MARGIN,chartY,widths[0],chartH);
-  img=createCanvasChart(widths[1],chartH,"Cơ cấu công nợ dương",(ctx,w)=>{
-    const vals=[chartDebtTotals.fresh,chartDebtTotals.soon,chartDebtTotals.overdue],sum=vals.reduce((a,b)=>a+b,0),cx=w/2,cy=142;
+  img=createCanvasChart(widths[1],chartH,"Cơ cấu công nợ",(ctx,w)=>{
+    const vals=[debtTotals.fresh,debtTotals.soon,debtTotals.overdue],sum=vals.reduce((a,b)=>a+b,0),cx=w/2,cy=142;
     drawDonut(ctx,cx,cy,60,vals,[hexColor(C.fresh),hexColor(C.amber),hexColor(C.red)],22);ctx.textAlign="center";canvasText(ctx,formatPercent(sum?vals[2]!/sum*100:0),cx,cy-1,150,"700 18px "+chartFontFamily);canvasText(ctx,"quá hạn",cx,cy+16,150,"400 9px "+chartFontFamily,hexColor(C.fresh));
     const names=["Mới","Sắp đến hạn","Quá hạn"],colors=[C.fresh,C.amber,C.red],positions=[266,312,358];ctx.textAlign="left";
     names.forEach((n,i)=>{const yy=positions[i]??266,amount=vals[i]??0;ctx.fillStyle=hexColor(colors[i]??C.border);roundedRect(ctx,16,yy-8,8,8,3);ctx.fill();canvasText(ctx,n,32,yy,w-44,"700 10px "+chartFontFamily);canvasText(ctx,formatVND(amount)+" · "+formatPercent(sum?amount/sum*100:0),32,yy+14,w-44,"400 9px "+chartFontFamily,hexColor(C.slate));});
@@ -494,23 +494,23 @@ export async function exportDebtReport(format: ExportFormat, d: DebtReportData) 
     top.forEach((item,i)=>{const yy=startY+i*rowH,label=shortenCustomerForChart(item.customer);ctx.textAlign="left";canvasText(ctx,label,14,yy+10,w-28,"700 9.5px "+chartFontFamily);
       const barW=w-30,barY=yy+17;ctx.fillStyle="#F3F4F6";roundedRect(ctx,14,barY,barW,11,5.5);ctx.fill();const fillW=barW*item.overdue/max;if(fillW>0){ctx.fillStyle=hexColor(C.red);roundedRect(ctx,14,barY,fillW,11,5.5);ctx.fill();}
       ctx.textAlign="left";canvasText(ctx,formatVND(item.overdue),14,yy+44,w-150,"700 8.5px "+chartFontFamily,hexColor(C.red));
-      ctx.textAlign="right";canvasText(ctx,formatPercent(d.totalOverdue>0?item.overdue/d.totalOverdue*100:0)+" tổng quá hạn",w-16,yy+44,132,"400 8px "+chartFontFamily,hexColor(C.slate));
+      ctx.textAlign="right";canvasText(ctx,formatPercent(debtTotals.overdue>0?item.overdue/debtTotals.overdue*100:0)+" tổng quá hạn",w-16,yy+44,132,"400 8px "+chartFontFamily,hexColor(C.slate));
     });
   });
   if(img)doc.addImage(img,"PNG",MARGIN+widths[0]+widths[1]+gap*2,chartY,widths[2],chartH);
   const totalEmp=empAging.reduce((a,e)=>a+e.total,0),largestEmp=empAging[0],largestCustomer=top[0];
-  drawInsight(doc,"Điểm nhấn: "+(largestCustomer?shortenCustomerForChart(largestCustomer.customer)+" chiếm "+formatPercent(d.totalOverdue>0?largestCustomer.overdue/d.totalOverdue*100:0)+" nợ quá hạn":"không có khoản quá hạn")+" · "+(largestEmp?largestEmp.name+" đang nắm "+formatPercent(totalEmp?largestEmp.total/totalEmp*100:0)+" tổng công nợ dương":"chưa có công nợ dương")+" · Thừa tiền ghi âm ở cột Công nợ mới; biểu đồ chỉ tính số dư dương.");
+  drawInsight(doc,"Điểm nhấn: "+(largestCustomer?shortenCustomerForChart(largestCustomer.customer)+" chiếm "+formatPercent(debtTotals.overdue>0?largestCustomer.overdue/debtTotals.overdue*100:0)+" nợ quá hạn":"không có khoản quá hạn")+" · "+(largestEmp?largestEmp.name+" đang nắm "+formatPercent(totalEmp?largestEmp.total/totalEmp*100:0)+" tổng công nợ":"chưa có công nợ")+"");
   doc.addPage();
   type DebtRowMeta={kind:"group"|"detail"|"subtotal"|"grand";amounts:number[]};
   const body:(string|{content:string;colSpan:number})[][]=[],meta:DebtRowMeta[]=[];
   const share=(value:number)=>debt>0?formatPercent(value/debt*100):"—";
-  d.groups.forEach(g=>{
+  reportGroups.forEach(g=>{
     body.push([{content:"NHÂN VIÊN · "+g.employee,colSpan:6}]);meta.push({kind:"group",amounts:[]});
-    const sum=g.rows.reduce((a,r)=>({fresh:a.fresh+signedNumber(r.fresh),soon:a.soon+signedNumber(r.soon),overdue:a.overdue+signedNumber(r.overdue)}),{fresh:0,soon:0,overdue:0});
-    g.rows.forEach(r=>{const total=signedNumber(r.fresh)+signedNumber(r.soon)+signedNumber(r.overdue);body.push([r.customer,formatVND(r.fresh),formatVND(r.soon),formatVND(r.overdue),formatVND(total),share(total)]);meta.push({kind:"detail",amounts:[signedNumber(r.fresh),signedNumber(r.soon),signedNumber(r.overdue),total]});});
-    const subtotal=sum.fresh+sum.soon+sum.overdue;body.push([{content:"Cộng — "+g.employee,colSpan:1},formatVND(sum.fresh),formatVND(sum.soon),formatVND(sum.overdue),formatVND(subtotal),share(subtotal)]);meta.push({kind:"subtotal",amounts:[sum.fresh,sum.soon,sum.overdue,subtotal]});
+    const sum=g.rows.reduce((a,r)=>({fresh:safeNumber(a.fresh+safeNumber(r.fresh)),soon:safeNumber(a.soon+safeNumber(r.soon)),overdue:safeNumber(a.overdue+safeNumber(r.overdue))}),{fresh:0,soon:0,overdue:0});
+    g.rows.forEach(r=>{const total=safeNumber(safeNumber(r.fresh)+safeNumber(r.soon)+safeNumber(r.overdue));if(total<=0)return;body.push([r.customer,formatVND(r.fresh),formatVND(r.soon),formatVND(r.overdue),formatVND(total),share(total)]);meta.push({kind:"detail",amounts:[safeNumber(r.fresh),safeNumber(r.soon),safeNumber(r.overdue),total]});});
+    const subtotal=safeNumber(sum.fresh+sum.soon+sum.overdue);body.push([{content:"Cộng — "+g.employee,colSpan:1},formatVND(safeNumber(sum.fresh)),formatVND(safeNumber(sum.soon)),formatVND(safeNumber(sum.overdue)),formatVND(subtotal),share(subtotal)]);meta.push({kind:"subtotal",amounts:[sum.fresh,sum.soon,sum.overdue,subtotal]});
   });
-  body.push([{content:"TỔNG CỘNG",colSpan:1},formatVND(debtTotals.fresh),formatVND(debtTotals.soon),formatVND(debtTotals.overdue),formatVND(d.totalDebt),debt>0?formatPercent(100):"—"]);meta.push({kind:"grand",amounts:[debtTotals.fresh,debtTotals.soon,debtTotals.overdue,debt]});
+  body.push([{content:"TỔNG CỘNG",colSpan:1},formatVND(debtTotals.fresh),formatVND(debtTotals.soon),formatVND(debtTotals.overdue),formatVND(debt),debt>0?formatPercent(100):"—"]);meta.push({kind:"grand",amounts:[safeNumber(debtTotals.fresh),safeNumber(debtTotals.soon),safeNumber(debtTotals.overdue),debt]});
   autoTable(doc,{head:[["Khách hàng / Công trình","Công nợ mới","Sắp đến hạn","Quá hạn","Tổng cộng","% Tỷ trọng"]],body,tableWidth:CONTENT_W,margin:{left:MARGIN,right:MARGIN,top:28,bottom:16},rowPageBreak:"avoid",
     styles:{font:"Roboto",fontSize:6.8,textColor:C.charcoal,lineColor:C.border,lineWidth:.2,cellPadding:1.8,valign:"middle",overflow:"linebreak",minCellHeight:7},
     headStyles:{font:"Roboto",fontStyle:"bold",fillColor:C.charcoal,textColor:C.white,minCellHeight:9,halign:"right"},

@@ -120,13 +120,12 @@ function DebtDashboard() {
       scope
         .map((e) => {
           const byCustomer = new Map<string, { fresh: number; soon: number; overdue: number }>();
-          for (const r of filtered.filter((x) => x.employee_id === e.id && remainingDebt(x) !== 0)) {
+          for (const r of filtered.filter((x) => x.employee_id === e.id && remainingDebt(x) > 0)) {
             const customer = r.customer.trim() || r.project.trim() || "Chưa phân loại";
-            const name = remainingDebt(r) < 0 ? "Thừa tiền · " + customer : customer;
-            const cell = byCustomer.get(name) ?? { fresh: 0, soon: 0, overdue: 0 };
-            const w = remainingDebt(r) > 0 ? debtWarning(r, today) : "safe";
+            const cell = byCustomer.get(customer) ?? { fresh: 0, soon: 0, overdue: 0 };
+            const w = debtWarning(r, today);
             cell[w === "overdue" ? "overdue" : w === "soon" ? "soon" : "fresh"] += remainingDebt(r);
-            byCustomer.set(name, cell);
+            byCustomer.set(customer, cell);
           }
           return { employee: e.full_name, rows: [...byCustomer].map(([customer, v]) => ({ customer, ...v })) };
         })
@@ -160,17 +159,16 @@ function DebtDashboard() {
             }
             // Khoảng ngày tùy chỉnh: phiếu trong phạm vi nhân viên có ngày phiếu nằm trong khoảng.
             const ids = new Set(scope.map((e) => e.id));
-            const rows = allRecords.filter((r) => ids.has(r.employee_id) && inDateRange(r.record_date, range) && remainingDebt(r) !== 0);
+            const rows = allRecords.filter((r) => ids.has(r.employee_id) && inDateRange(r.record_date, range) && remainingDebt(r) > 0);
             const groups = scope
               .map((e) => {
                 const byCustomer = new Map<string, { fresh: number; soon: number; overdue: number }>();
                 for (const r of rows.filter((x) => x.employee_id === e.id)) {
                   const customer = r.customer.trim() || r.project.trim() || "Chưa phân loại";
-                  const name = remainingDebt(r) < 0 ? "Thừa tiền · " + customer : customer;
-                  const cell = byCustomer.get(name) ?? { fresh: 0, soon: 0, overdue: 0 };
-                  const w = remainingDebt(r) > 0 ? debtWarning(r, today) : "safe";
+                  const cell = byCustomer.get(customer) ?? { fresh: 0, soon: 0, overdue: 0 };
+                  const w = debtWarning(r, today);
                   cell[w === "overdue" ? "overdue" : w === "soon" ? "soon" : "fresh"] += remainingDebt(r);
-                  byCustomer.set(name, cell);
+                  byCustomer.set(customer, cell);
                 }
                 return { employee: e.full_name, rows: [...byCustomer].map(([customer, v]) => ({ customer, ...v })) };
               })
