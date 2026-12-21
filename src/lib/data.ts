@@ -81,8 +81,17 @@ export function useRecords() {
   return useQuery(recordsQuery);
 }
 
+function shouldRetryDepositQuery(failureCount: number, error: unknown): boolean {
+  const value = error as { code?: unknown; status?: unknown; message?: unknown };
+  const nonRetryableCodes = ["PGRST205", "42P01", "42501", "PGRST301"];
+  const message = typeof value?.message === "string" ? value.message : "";
+  if (nonRetryableCodes.includes(String(value?.code)) || [401, 403, 404].includes(Number(value?.status)) || /404|not found|does not exist|schema cache|permission denied|forbidden/i.test(message)) return false;
+  return failureCount < 1;
+}
+
 export const customerDepositsQuery = queryOptions({
   queryKey: ["customer-deposits"],
+  retry: shouldRetryDepositQuery,
   queryFn: async () => {
     const all: CustomerDeposit[] = [];
     for (let from = 0; ; from += 1000) {
@@ -96,6 +105,7 @@ export const customerDepositsQuery = queryOptions({
 
 export const depositAllocationsQuery = queryOptions({
   queryKey: ["deposit-allocations"],
+  retry: shouldRetryDepositQuery,
   queryFn: async () => {
     const all: DepositAllocation[] = [];
     for (let from = 0; ; from += 1000) {

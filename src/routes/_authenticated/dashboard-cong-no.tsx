@@ -56,7 +56,7 @@ function DebtDashboard() {
   const allocationsQuery = useQuery(depositAllocationsQuery);
   const allocations = allocationsQuery.data ?? [];
   const employeeIds = scope.map((employee) => employee.id);
-  const loading = recordsLoading || allocationsQuery.isPending;
+  const loading = recordsLoading || (allocationsQuery.isPending && !allocationsQuery.error);
   const [detail, setDetail] = useState<SalesRecord | null>(null);
 
   async function update(v: FormValues, allocationPlan?: { deposit_id: string; applied_amount: number }[]) {

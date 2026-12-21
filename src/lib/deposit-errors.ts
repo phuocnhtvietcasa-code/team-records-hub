@@ -5,7 +5,8 @@ export function depositErrorMessage(error: unknown): string {
     .join(" ");
 
   if (/exceeds available balance/i.test(message)) return "Số tiền phân bổ vượt quá số dư cọc còn khả dụng.";
-  if (/cannot be less than allocated/i.test(message)) return "Số tiền hoàn không được thấp hơn số tiền cọc đã phân bổ.";
+  if (/cannot be less than allocated/i.test(message)) return "Tổng tiền cọc sau khi trừ đã hoàn không được thấp hơn số tiền cọc đã phân bổ.";
+  if (/PGRST205|42P01|schema cache|(customer_deposits|deposit_allocations).*(not found|does not exist)/i.test(message)) return "Chưa khởi tạo bảng tiền cọc trên Supabase (chưa chạy migration 0009_deposit_wallet_ledger.sql).";
   if (/does not match/i.test(message)) return "Khách hàng hoặc công trình của phiếu không khớp với khoản cọc.";
   if (/without a customer/i.test(message)) return "Không thể phân bổ cọc cho phiếu chưa có khách hàng.";
   if (/forbidden/i.test(message)) return "Bạn không có quyền thực hiện thao tác tiền cọc này.";
