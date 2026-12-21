@@ -6,12 +6,14 @@ import { ArrowDown, ArrowUp, ArrowUpDown, CheckCircle2, Download, FileSpreadshee
 import { supabase } from "@/integrations/supabase/client";
 import { FilterBar } from "@/components/FilterBar";
 import { RecordForm, emptyRecord, type FormValues } from "@/components/RecordForm";
+import { DepositManagementDialog } from "@/components/DepositManagementDialog";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Checkbox } from "@/components/ui/checkbox";
 import { AlertDialog, AlertDialogContent, AlertDialogHeader, AlertDialogTitle, AlertDialogDescription, AlertDialogFooter, AlertDialogCancel } from "@/components/ui/alert-dialog";
-import { useMe, type SalesRecord } from "@/lib/data";
+import { replaceDepositAllocations, useMe, type SalesRecord } from "@/lib/data";
+import { depositErrorMessage } from "@/lib/deposit-errors";
 import { useFilteredRecords } from "@/lib/use-filtered";
 import {
   DEBT_STATUS_LABELS,
@@ -111,23 +113,42 @@ export function PhieuPage() {
 
   const refresh = () => qc.invalidateQueries({ queryKey: ["records"] });
 
-  async function create(v: FormValues) {
+  async function create(v: FormValues, allocationPlan?: { deposit_id: string; applied_amount: number }[]) {
     if (!canWrite) return false;
-    const { error } = await supabase.from("sales_records").insert(v);
+    const result = allocationPlan?.length
+      ? await supabase.from("sales_records").insert(v).select("id").single()
+      : await supabase.from("sales_records").insert(v);
+    const { data, error } = result;
     if (error) {
-      toast.error(error.message.includes("duplicate") ? "Số phiếu đã tồn tại" : error.message);
+      toast.error(error.message.includes("duplicate") ? "Số phiếu đã tồn tại" : depositErrorMessage(error));
       return false;
+    }
+    if (allocationPlan?.length && data && "id" in data) {
+      try { await replaceDepositAllocations(data.id, allocationPlan); await qc.invalidateQueries({ queryKey: ["deposit-allocations"] }); }
+      catch (allocationError) {
+        toast.warning(`Đã lưu phiếu nhưng chưa áp dụng được cọc: ${depositErrorMessage(allocationError)}`);
+        refresh();
+        return true;
+      }
     }
     toast.success("Thêm thành công!");
     refresh();
     return true;
   }
-  async function update(v: FormValues) {
+  async function update(v: FormValues, allocationPlan?: { deposit_id: string; applied_amount: number }[]) {
     if (!editing || !writable(editing)) return false;
     const { error } = await supabase.from("sales_records").update(v).eq("id", editing.id);
     if (error) {
-      toast.error(error.message);
+      toast.error(depositErrorMessage(error));
       return false;
+    }
+    if (allocationPlan !== undefined) {
+      try { await replaceDepositAllocations(editing.id, allocationPlan); await qc.invalidateQueries({ queryKey: ["deposit-allocations"] }); }
+      catch (allocationError) {
+        toast.error(depositErrorMessage(allocationError));
+        refresh();
+        return false;
+      }
     }
     toast.success("Đã cập nhật phiếu");
     setEditing(null);
@@ -195,7 +216,7 @@ export function PhieuPage() {
     <div className="space-y-6">
       <div className="grid min-w-0 gap-4 sm:flex sm:flex-wrap sm:items-end sm:justify-between">
         <h1 className="min-w-0 text-2xl font-semibold sm:text-3xl">Phiếu doanh số & công nợ</h1>
-        <FilterBar employees={listEmployees} />
+        <div className="flex flex-wrap items-center gap-2"><DepositManagementDialog isAdmin={isAdmin} /><FilterBar employees={listEmployees} /></div>
       </div>
       <div className={`grid min-w-0 gap-6 ${canWrite ? "xl:grid-cols-[420px_minmax(0,1fr)]" : ""}`}>
         {canWrite && <div className="min-w-0 h-fit rounded-xl border bg-card p-4 shadow-card sm:p-5">
@@ -207,6 +228,7 @@ export function PhieuPage() {
               initial={emptyRecord(canManage ? (formEmployees[0]?.id ?? "") : myEmpId)}
               employees={formEmployees}
               lockEmployee={!canManage}
+              isAdmin={isAdmin}
               submitLabel="Ghi nhận dữ liệu"
               onSubmit={create}
             />
@@ -294,6 +316,7 @@ export function PhieuPage() {
               initial={editing}
               employees={canManage ? employees : formEmployees}
               lockEmployee={!canManage}
+              isAdmin={isAdmin}
               readOnly={!isAdmin}
               submitLabel="Lưu thay đổi"
               onSubmit={update}

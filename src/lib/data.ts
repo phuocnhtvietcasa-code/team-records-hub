@@ -6,6 +6,10 @@ import { canWriteRecords } from "./finance";
 export type Employee = Database["public"]["Tables"]["employees"]["Row"];
 export type SalesRecord = Database["public"]["Tables"]["sales_records"]["Row"];
 export type SalesRecordInsert = Database["public"]["Tables"]["sales_records"]["Insert"];
+export type CustomerDeposit = Database["public"]["Tables"]["customer_deposits"]["Row"];
+export type CustomerDepositInsert = Database["public"]["Tables"]["customer_deposits"]["Insert"];
+export type DepositAllocation = Database["public"]["Tables"]["deposit_allocations"]["Row"];
+export type DepositAllocationInput = Pick<DepositAllocation, "deposit_id" | "applied_amount">;
 export type AppRole = Database["public"]["Enums"]["app_role"];
 
 export const ROLE_LABELS: Record<AppRole, string> = {
@@ -75,6 +79,52 @@ export function useEmployees() {
 }
 export function useRecords() {
   return useQuery(recordsQuery);
+}
+
+export const customerDepositsQuery = queryOptions({
+  queryKey: ["customer-deposits"],
+  queryFn: async () => {
+    const all: CustomerDeposit[] = [];
+    for (let from = 0; ; from += 1000) {
+      const { data, error } = await supabase.from("customer_deposits").select("*").order("deposit_date", { ascending: false }).order("id").range(from, from + 999);
+      if (error) throw error;
+      all.push(...data);
+      if (data.length < 1000) return all;
+    }
+  },
+});
+
+export const depositAllocationsQuery = queryOptions({
+  queryKey: ["deposit-allocations"],
+  queryFn: async () => {
+    const all: DepositAllocation[] = [];
+    for (let from = 0; ; from += 1000) {
+      const { data, error } = await supabase.from("deposit_allocations").select("*").order("id").range(from, from + 999);
+      if (error) throw error;
+      all.push(...data);
+      if (data.length < 1000) return all;
+    }
+  },
+});
+
+export async function upsertCustomerDeposit(deposit: CustomerDepositInsert): Promise<CustomerDeposit> {
+  const { data, error } = await supabase.from("customer_deposits").upsert(deposit, { onConflict: "id" }).select().single();
+  if (error) throw error;
+  return data;
+}
+
+export async function deleteCustomerDeposit(id: string): Promise<void> {
+  const { error } = await supabase.from("customer_deposits").delete().eq("id", id);
+  if (error) throw error;
+}
+
+/** Atomically replaces the full allocation set through the admin-only SQL RPC. */
+export async function replaceDepositAllocations(salesRecordId: string, allocations: readonly DepositAllocationInput[]): Promise<void> {
+  const { error } = await supabase.rpc("replace_deposit_allocations", {
+    _sales_record_id: salesRecordId,
+    _allocations: allocations.map(({ deposit_id, applied_amount }) => ({ deposit_id, applied_amount })),
+  });
+  if (error) throw error;
 }
 
 export const kpiTargetsQuery = queryOptions({

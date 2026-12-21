@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { canWriteEmployeeRecord, companyNet, comparePeriods, deltaPct, costBreakdown, debtAmount, formCompanyNet, formEmployeeNet, kpiStatus, readableEmployees, recordScopeEmployees, selectedEmployees, canWriteRecords, companyRevenue, daysOwed, debtWarning, formatMoneyInput, monthlyKpi, netBeforeAllocation, netRevenue, normalizeDebtStatus, outstanding, parseMoneyInput, periodKpi, positiveRemainingDebtRecords, remainingDebt, sumRemainingDebt } from "./finance";
+import { allocateDepositForRecord, allocationReplacementAfterStatusNormalization, canWriteEmployeeRecord, companyNet, comparePeriods, deltaPct, costBreakdown, debtAmount, depositAppliedForRecord, formCompanyNet, formEmployeeNet, kpiStatus, normalizeDepositKey, readableEmployees, recordScopeEmployees, selectedEmployees, canWriteRecords, companyRevenue, daysOwed, debtWarning, formatMoneyInput, monthlyKpi, netBeforeAllocation, netRevenue, normalizeDebtStatus, normalizeDebtStatusAfterDeposit, outstanding, parseMoneyInput, periodKpi, positiveRemainingDebtRecords, remainingDebt, remainingDebtAfterDeposit, sumRemainingDebt, type CustomerDeposit, type DepositAllocation } from "./finance";
 
 const base = {
   gross: 100_000_000,
@@ -13,6 +13,15 @@ const base = {
   debt_status: "coc_30",
 };
 const today = new Date(2026, 9, 25);
+
+const ledgerRecord = {
+  id: "r1", voucher_no: "P001", customer: "Khách A", project: "Dự án A",
+  gross: 50_000_000, discount: 0, vat: 0, deposit: 0, payment_amount: 0, debt_status: "dang_tru_coc",
+};
+const walletDeposit = (id: string, amount: number, deposit_date = "2026-10-01"): CustomerDeposit => ({
+  id, customer_name: "Khách A", project_name: "Dự án A", normalized_key: "khách a||dự án a",
+  staff_name: "Nhân viên A", staff_id: "e1", amount, refunded_amount: 0, deposit_date, note: "", created_at: "", updated_at: "",
+});
 
 describe("team, selection and cost rules", () => {
   const leader = { id: "L", team: "A", team_role: "leader" };
@@ -55,6 +64,59 @@ describe("team, selection and cost rules", () => {
     expect(canWriteEmployeeRecord("staff", "L", "L")).toBe(false);
     expect(canWriteEmployeeRecord("manager", "L", "L")).toBe(false);
     expect(canWriteEmployeeRecord("admin", "L", "A1")).toBe(true);
+  });
+});
+
+describe("standalone deposit ledger calculations", () => {
+  it("normalizes customer and project whitespace independently before joining", () => {
+    expect(normalizeDepositKey("  Khách   A  ", " Công   trình B ")).toBe("khách a||công trình b");
+  });
+  it("a held customer deposit does not reduce invoice debt without an allocation", () => {
+    const allocations: DepositAllocation[] = [];
+    expect(depositAppliedForRecord(ledgerRecord.id, allocations)).toBe(0);
+    expect(remainingDebtAfterDeposit(ledgerRecord, depositAppliedForRecord(ledgerRecord.id, allocations))).toBe(50_000_000);
+  });
+  it("keeps a shared customer/project deposit in one wallet instead of duplicating it per invoice", async () => {
+    const { depositWalletSummaries } = await import("./debt-details");
+    const second = { ...ledgerRecord, id: "r2", voucher_no: "P002" };
+    const rows = [ledgerRecord, second].map((r) => ({ ...r, employee_id: "e1", record_date: "2026-10-01", due_date: "2026-11-01", created_at: "", created_by: null, accessories: 0, kts_commission: 0, project_cost: 0, nature: "ca_nhan" })) as never;
+    const wallets = depositWalletSummaries([walletDeposit("d1", 20_000_000)], [], rows);
+    expect(wallets).toHaveLength(1);
+    expect(wallets[0]?.available_balance).toBe(20_000_000);
+    expect(wallets[0]?.deposit_count).toBe(1);
+  });
+  it("sums separate same-value deposits for the same customer/project", async () => {
+    const { depositWalletSummaries } = await import("./debt-details");
+    const row = { ...ledgerRecord, employee_id: "e1", record_date: "2026-10-01", due_date: "2026-11-01", created_at: "", created_by: null, accessories: 0, kts_commission: 0, project_cost: 0, nature: "ca_nhan" } as never;
+    const wallets = depositWalletSummaries([walletDeposit("d1", 20_000_000), walletDeposit("d2", 20_000_000, "2026-10-02")], [], [row]);
+    expect(wallets[0]?.available_balance).toBe(40_000_000);
+    expect(wallets[0]?.deposit_count).toBe(2);
+  });
+  it("allocates FIFO, clears a sufficient invoice balance, and leaves the wallet remainder visible", async () => {
+    const { depositWalletSummaries } = await import("./debt-details");
+    const record = { ...ledgerRecord, gross: 50_000_000 };
+    const deposits = [walletDeposit("older", 30_000_000), walletDeposit("newer", 50_000_000, "2026-10-02")];
+    const plan = allocateDepositForRecord(record, deposits, []);
+    expect(plan).toEqual([{ deposit_id: "older", applied_amount: 30_000_000 }, { deposit_id: "newer", applied_amount: 20_000_000 }]);
+    expect(remainingDebtAfterDeposit(record, plan.reduce((sum, item) => sum + item.applied_amount, 0))).toBe(0);
+    const allocations = plan.map((item) => ({ ...item, id: item.deposit_id, sales_record_id: record.id })) as DepositAllocation[];
+    const fullRecord = { ...record, employee_id: "e1", record_date: "2026-10-01", due_date: "2026-11-01", created_at: "", created_by: null, accessories: 0, kts_commission: 0, project_cost: 0, nature: "ca_nhan" } as never;
+    expect(depositWalletSummaries(deposits, allocations, [fullRecord])[0]?.available_balance).toBe(30_000_000);
+  });
+  it("re-saving the same invoice replaces its own allocation in the available calculation", () => {
+    const deposit = walletDeposit("d1", 80_000_000);
+    const current = [{ id: "a1", deposit_id: "d1", sales_record_id: "r1", applied_amount: 50_000_000 }] as DepositAllocation[];
+    expect(allocateDepositForRecord(ledgerRecord, [deposit], current)).toEqual([{ deposit_id: "d1", applied_amount: 50_000_000 }]);
+  });
+  it("does not allocate a wallet when the normalized customer is empty", () => {
+    expect(allocateDepositForRecord({ ...ledgerRecord, customer: " \t\n " }, [walletDeposit("d1", 20_000_000)], [])).toEqual([]);
+  });
+  it("preserves a 20M allocation when 30M final cash normalizes status to fully paid", () => {
+    const record = { ...ledgerRecord, payment_amount: 30_000_000 };
+    const existing = [{ id: "a1", deposit_id: "d1", sales_record_id: record.id, applied_amount: 20_000_000 }] as DepositAllocation[];
+    const status = normalizeDebtStatusAfterDeposit(record, depositAppliedForRecord(record.id, existing));
+    expect(status).toBe("thanh_toan_du");
+    expect(allocationReplacementAfterStatusNormalization(status, existing)).toEqual([{ deposit_id: "d1", applied_amount: 20_000_000 }]);
   });
 });
 

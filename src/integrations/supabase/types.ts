@@ -239,6 +239,99 @@ export type Database = {
           },
         ]
       }
+      customer_deposits: {
+        Row: {
+          amount: number
+          created_at: string
+          customer_name: string
+          deposit_date: string
+          id: string
+          note: string
+          normalized_key: string
+          project_name: string
+          refunded_amount: number
+          staff_id: string | null
+          staff_name: string
+          updated_at: string
+        }
+        Insert: {
+          amount?: number
+          created_at?: string
+          customer_name?: string
+          deposit_date?: string
+          id?: string
+          note?: string
+          project_name?: string
+          refunded_amount?: number
+          staff_id?: string | null
+          staff_name?: string
+          updated_at?: string
+        }
+        Update: {
+          amount?: number
+          created_at?: string
+          customer_name?: string
+          deposit_date?: string
+          id?: string
+          note?: string
+          project_name?: string
+          refunded_amount?: number
+          staff_id?: string | null
+          staff_name?: string
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "customer_deposits_staff_id_fkey"
+            columns: ["staff_id"]
+            isOneToOne: false
+            referencedRelation: "employees"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      deposit_allocations: {
+        Row: {
+          applied_amount: number
+          created_at: string
+          deposit_id: string
+          id: string
+          sales_record_id: string
+          updated_at: string
+        }
+        Insert: {
+          applied_amount?: number
+          created_at?: string
+          deposit_id: string
+          id?: string
+          sales_record_id: string
+          updated_at?: string
+        }
+        Update: {
+          applied_amount?: number
+          created_at?: string
+          deposit_id?: string
+          id?: string
+          sales_record_id?: string
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "deposit_allocations_deposit_id_fkey"
+            columns: ["deposit_id"]
+            isOneToOne: false
+            referencedRelation: "customer_deposits"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "deposit_allocations_sales_record_id_fkey"
+            columns: ["sales_record_id"]
+            isOneToOne: false
+            referencedRelation: "sales_records"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       user_roles: {
         Row: {
           id: string
@@ -290,6 +383,10 @@ export type Database = {
       can_read_employee: { Args: { _employee_id: string }; Returns: boolean }
       current_employee_id: { Args: never; Returns: string }
       generate_daily_notifications: { Args: never; Returns: undefined }
+      replace_deposit_allocations: {
+        Args: { _allocations: Json; _sales_record_id: string }
+        Returns: undefined
+      }
       has_role: {
         Args: {
           _role: Database["public"]["Enums"]["app_role"]

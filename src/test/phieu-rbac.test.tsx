@@ -7,7 +7,15 @@ import { FilterProvider } from "@/lib/filters";
 import { useMe, type Employee, type SalesRecord } from "@/lib/data";
 import { useFilteredRecords } from "@/lib/use-filtered";
 
-vi.mock("@/lib/data", () => ({ useMe: vi.fn() }));
+vi.mock("@/lib/data", () => ({
+  useMe: vi.fn(),
+  customerDepositsQuery: { queryKey: ["customer-deposits"], queryFn: async () => [] },
+  depositAllocationsQuery: { queryKey: ["deposit-allocations"], queryFn: async () => [] },
+  recordsQuery: { queryKey: ["records"], queryFn: async () => [] },
+  replaceDepositAllocations: vi.fn(),
+  upsertCustomerDeposit: vi.fn(),
+  deleteCustomerDeposit: vi.fn(),
+}));
 vi.mock("@/lib/use-filtered", () => ({ useFilteredRecords: vi.fn() }));
 vi.mock("@/integrations/supabase/client", () => ({ supabase: {} }));
 
@@ -87,8 +95,8 @@ describe("Phiếu doanh số: mọi vai trò xem được phiếu, chỉ Admin s
     renderPage();
     fireEvent.click(screen.getByRole("button", { name: "Xem phiếu P001" }));
     const dialog = screen.getByRole("dialog");
-    expect(within(dialog).getByLabelText("Số tiền thanh toán")).toHaveValue("10.000.000");
-    expect(within(dialog).getByLabelText("Số tiền thanh toán")).toBeDisabled();
+    expect(within(dialog).getByLabelText("Tiền khách thanh toán thực tế")).toHaveValue("10.000.000");
+    expect(within(dialog).getByLabelText("Tiền khách thanh toán thực tế")).toBeDisabled();
     expect(within(dialog).queryByRole("button", { name: "Lưu thay đổi" })).toBeNull();
     expect(within(dialog).queryByRole("button", { name: "Xóa" })).toBeNull();
   });
@@ -98,7 +106,7 @@ describe("Phiếu doanh số: mọi vai trò xem được phiếu, chỉ Admin s
     renderPage();
     fireEvent.click(screen.getByRole("button", { name: "Xem phiếu P001" }));
     const dialog = screen.getByRole("dialog");
-    expect(within(dialog).getByLabelText("Số tiền thanh toán")).toBeDisabled();
+    expect(within(dialog).getByLabelText("Tiền khách thanh toán thực tế")).toBeDisabled();
     expect(within(dialog).queryByRole("button", { name: "Lưu thay đổi" })).toBeNull();
     expect(within(dialog).queryByRole("button", { name: "Xóa" })).toBeNull();
   });
@@ -108,7 +116,7 @@ describe("Phiếu doanh số: mọi vai trò xem được phiếu, chỉ Admin s
     renderPage();
     fireEvent.click(screen.getByRole("button", { name: "Xem phiếu P001" }));
     const dialog = screen.getByRole("dialog");
-    expect(within(dialog).getByLabelText("Số tiền thanh toán")).toBeEnabled();
+    expect(within(dialog).getByLabelText("Tiền khách thanh toán thực tế")).toBeEnabled();
     expect(within(dialog).getByRole("button", { name: "Lưu thay đổi" })).toBeEnabled();
     expect(within(dialog).getByRole("button", { name: "Xóa" })).toBeEnabled();
   });

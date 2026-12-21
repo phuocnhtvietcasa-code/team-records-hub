@@ -33,6 +33,36 @@ export interface RecordAmounts {
   debt_status: string;
 }
 
+export interface CustomerDeposit {
+  id: string;
+  customer_name: string;
+  project_name: string;
+  normalized_key: string;
+  staff_name: string | null;
+  staff_id: string | null;
+  amount: number;
+  refunded_amount: number;
+  deposit_date: string;
+  note: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface DepositAllocation {
+  id: string;
+  deposit_id: string;
+  sales_record_id: string;
+  applied_amount: number;
+  created_at?: string;
+  updated_at?: string;
+}
+
+export function normalizeDepositKey(customerName: string, projectName: string): string {
+  const customer = customerName.trim().replace(/\s+/g, " ");
+  const project = projectName.trim().replace(/\s+/g, " ");
+  return `${customer}||${project}`.toLowerCase();
+}
+
 type RevenueInput = Partial<Record<"gross" | "discount" | "accessories" | "vat" | "kts_commission" | "project_cost", number | string | null | undefined>> & { nature?: string | null | undefined };
 
 /** Shared form/table/dashboard formula: normalize money, but do not deduct VAT. */
@@ -160,17 +190,77 @@ export function debtAmount(r: Pick<RecordAmounts, "gross" | "discount" | "vat">)
 
 /** Signed balance = debt amount − deposit − payment; negative means overpaid and zero means exactly paid. */
 export function remainingDebt(r: Pick<RecordAmounts, "gross" | "discount" | "vat" | "deposit" | "payment_amount" | "debt_status">): number {
-  return debtAmount(r) - r.deposit - (r.payment_amount ?? 0);
+  return remainingDebtAfterDeposit(r, r.deposit);
+}
+
+export function remainingDebtAfterDeposit(r: Pick<RecordAmounts, "gross" | "discount" | "vat" | "payment_amount" | "debt_status">, depositApplied: number): number {
+  return debtAmount(r) - depositApplied - (r.payment_amount ?? 0);
+}
+
+export function depositAppliedForRecord(recordId: string, allocations: readonly DepositAllocation[]): number {
+  return allocations.reduce((sum, allocation) => sum + (allocation.sales_record_id === recordId ? Number(allocation.applied_amount) || 0 : 0), 0);
+}
+
+export function remainingDebtWithAllocations(
+  record: Pick<RecordAmounts, "gross" | "discount" | "vat" | "payment_amount" | "debt_status"> & { id: string },
+  allocations: readonly DepositAllocation[],
+): number {
+  return remainingDebtAfterDeposit(record, depositAppliedForRecord(record.id, allocations));
+}
+
+export type PlannedDepositAllocation = Pick<DepositAllocation, "deposit_id" | "applied_amount">;
+
+/** FIFO allocation plan; existing current-record allocations are replaced, never counted twice. */
+export function allocateDepositForRecord(
+  record: Pick<RecordAmounts, "gross" | "discount" | "vat" | "payment_amount" | "debt_status"> & { id: string; customer: string; project: string },
+  deposits: readonly CustomerDeposit[],
+  allocations: readonly DepositAllocation[],
+): PlannedDepositAllocation[] {
+  if (record.debt_status !== "dang_tru_coc" || !record.customer.trim()) return [];
+  const key = normalizeDepositKey(record.customer, record.project);
+  const available = deposits
+    .filter((deposit) => deposit.normalized_key === key)
+    .map((deposit) => ({
+      deposit,
+      remaining: Math.max(0, (Number(deposit.amount) || 0) - (Number(deposit.refunded_amount) || 0) - allocations.reduce((sum, allocation) =>
+        sum + (allocation.deposit_id === deposit.id && allocation.sales_record_id !== record.id ? Number(allocation.applied_amount) || 0 : 0), 0)),
+    }))
+    .sort((a, b) => a.deposit.deposit_date.localeCompare(b.deposit.deposit_date) || a.deposit.created_at.localeCompare(b.deposit.created_at));
+  let toApply = Math.max(0, debtAmount(record) - (record.payment_amount ?? 0));
+  const plan: PlannedDepositAllocation[] = [];
+  for (const item of available) {
+    const applied_amount = Math.min(item.remaining, toApply);
+    if (applied_amount > 0) plan.push({ deposit_id: item.deposit.id, applied_amount });
+    toApply -= applied_amount;
+    if (toApply <= 0) break;
+  }
+  return plan;
+}
+
+/** A final cash payment may normalize invoice status to paid; do not clear its existing ledger deposit allocation. */
+export function allocationReplacementAfterStatusNormalization(
+  normalizedStatus: DebtStatus,
+  currentAllocations: readonly DepositAllocation[],
+): PlannedDepositAllocation[] | null {
+  if (normalizedStatus === "thanh_toan_du" || normalizedStatus === "thua_tien" || normalizedStatus === "thanh_toan_1_phan") {
+    return currentAllocations.map(({ deposit_id, applied_amount }) => ({ deposit_id, applied_amount: Number(applied_amount) || 0 }));
+  }
+  return null;
 }
 
 export function normalizeDebtStatus(r: Pick<RecordAmounts, "gross" | "discount" | "vat" | "deposit" | "payment_amount" | "debt_status">): DebtStatus {
-  const remaining = debtAmount(r) - r.deposit - (r.payment_amount ?? 0);
-  if (debtAmount(r) === 0 && r.deposit === 0 && (r.payment_amount ?? 0) === 0) return "chua_thanh_toan";
+  return normalizeDebtStatusAfterDeposit(r, r.deposit);
+}
+
+export function normalizeDebtStatusAfterDeposit(r: Pick<RecordAmounts, "gross" | "discount" | "vat" | "payment_amount" | "debt_status">, depositApplied: number): DebtStatus {
+  const remaining = debtAmount(r) - depositApplied - (r.payment_amount ?? 0);
+  if (debtAmount(r) === 0 && depositApplied === 0 && (r.payment_amount ?? 0) === 0) return "chua_thanh_toan";
   if (remaining < 0) return "thua_tien";
   if (remaining === 0) return "thanh_toan_du";
   if (r.debt_status === "thua_tien" || r.debt_status === "thanh_toan_du") {
-    return r.deposit + (r.payment_amount ?? 0) > 0 ? "thanh_toan_1_phan" : "chua_thanh_toan";
+    return depositApplied + (r.payment_amount ?? 0) > 0 ? "thanh_toan_1_phan" : "chua_thanh_toan";
   }
+  if (r.debt_status === "chua_thanh_toan" && depositApplied + (r.payment_amount ?? 0) > 0) return "thanh_toan_1_phan";
   return r.debt_status as DebtStatus;
 }
 
