@@ -24,11 +24,11 @@ export function DepositManagementDialog({ isAdmin }: { isAdmin: boolean }) {
   const [note, setNote] = useState("");
   const [busy, setBusy] = useState(false);
   const qc = useQueryClient();
-  const depositsQuery = useQuery(customerDepositsQuery);
-  const allocationsQuery = useQuery(depositAllocationsQuery);
+  const depositsQuery = useQuery({ ...customerDepositsQuery, enabled: open });
+  const allocationsQuery = useQuery({ ...depositAllocationsQuery, enabled: open });
   const deposits = depositsQuery.data ?? [];
   const allocations = allocationsQuery.data ?? [];
-  const { data: records = [] } = useQuery(recordsQuery);
+  const { data: records = [] } = useQuery({ ...recordsQuery, enabled: open });
   const suggestions = useMemo(() => ({
     customers: [...new Set(records.map((record) => record.customer).filter(Boolean))],
     projects: [...new Set(records.map((record) => record.project).filter(Boolean))],
