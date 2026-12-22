@@ -7,7 +7,7 @@ import { AlertTriangle, CheckCircle2, Clock, Wallet } from "lucide-react";
 import { AnimatedNumber, percentNumber, useChartAnimation } from "@/components/dashboard/animation";
 import { useFilters } from "@/lib/filters";
 import { useFilteredRecords } from "@/lib/use-filtered";
-import { replaceDepositAllocations, useMe, useRecords, depositAllocationsQuery, type SalesRecord } from "@/lib/data";
+import { replaceDepositAllocations, useMe, useRecords, customerDepositsQuery, depositAllocationsQuery, type SalesRecord } from "@/lib/data";
 import { depositErrorMessage } from "@/lib/deposit-errors";
 import { supabase } from "@/integrations/supabase/client";
 import { RecordForm, type FormValues } from "@/components/RecordForm";
@@ -53,6 +53,7 @@ function DebtDashboard() {
   const { period, sub } = useFilters();
   const { isAdmin } = useMe();
   const { data: allRecords = [] } = useRecords();
+  const customerDepositsQueryResult = useQuery(customerDepositsQuery);
   const allocationsQuery = useQuery(depositAllocationsQuery);
   const allocations = allocationsQuery.data ?? [];
   const employeeIds = scope.map((employee) => employee.id);
@@ -173,6 +174,10 @@ function DebtDashboard() {
                 totalSoon: debtTotals.soon,
                 totalOverdue: debtTotals.overdue,
                 groups: debtGroups,
+                customerDeposits: customerDepositsQueryResult.data ?? [],
+                depositAllocations: allocationsQuery.data ?? [],
+                records: allRecords,
+                empMap,
               });
             }
             // Khoảng ngày tùy chỉnh: phiếu trong phạm vi nhân viên có ngày phiếu nằm trong khoảng.
@@ -199,6 +204,10 @@ function DebtDashboard() {
               totalSoon: sumBy("soon"),
               totalOverdue: sumBy("overdue"),
               groups,
+              customerDeposits: customerDepositsQueryResult.data ?? [],
+              depositAllocations: allocationsQuery.data ?? [],
+              records: allRecords,
+              empMap,
             });
           }}
         /></div>

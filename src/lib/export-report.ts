@@ -2,6 +2,7 @@ import { utils, writeFile } from "xlsx";
 import { formatVND } from "./finance";
 import { ROBOTO_REGULAR_B64 } from "@/assets/roboto-regular-base64";
 import { ROBOTO_BOLD_B64 } from "@/assets/roboto-bold-base64";
+import type { CustomerDeposit, DepositAllocation, Employee, SalesRecord } from "@/lib/data";
 
 export type ExportFormat = "pdf" | "xlsx";
 
@@ -204,15 +205,15 @@ function drawSignatures(doc: PdfDoc, roles: string[], title: string, scope: stri
     doc.setDrawColor(...C.muted); doc.setLineWidth(0.25); doc.line(x + 4, 191, x + w - 4, 191);
   });
 }
-interface KpiCard { label: string; value: string; note?: string; tone?: "orange" | "slate" | "amber" | "red"; pill?: string; pillTone?: "green" | "orange" | "neutral" | "amber" | "red"; }
+interface KpiCard { label: string; value: string; note?: string; tone?: "orange" | "slate" | "amber" | "red" | "green"; pill?: string; pillTone?: "green" | "orange" | "neutral" | "amber" | "red"; }
 function drawKpiCard(doc: PdfDoc, x: number, y: number, w: number, card: KpiCard) {
   const h = 31; doc.setFillColor(...C.white); doc.setDrawColor(...C.border); doc.setLineWidth(0.3);
   if (w > 0 && h > 0) doc.roundedRect(x, y, w, h, 2, 2, "FD");
-  const accent = card.tone === "orange" ? C.orange : card.tone === "amber" ? C.amber : card.tone === "red" ? C.red : C.slate;
+  const accent = card.tone === "orange" ? C.orange : card.tone === "amber" ? C.amber : card.tone === "red" ? C.red : card.tone === "green" ? C.green : C.slate;
   doc.setFillColor(...accent); if (w - 2 > 0 && 2 > 0) doc.roundedRect(x + 1, y + 1, w - 2, 2, 0.8, 0.8, "F");
   doc.setFont("Roboto", "bold"); doc.setFontSize(6.1); setPdfTextColor(doc, C.fresh);
   doc.text(fitPdfText(doc, card.label, w - 8), x + 4, y + 9);
-  doc.setFont("Roboto", "bold"); doc.setFontSize(12); setPdfTextColor(doc, card.tone === "orange" ? C.orange : card.tone === "amber" ? C.amber : card.tone === "red" ? C.red : C.charcoal);
+  doc.setFont("Roboto", "bold"); doc.setFontSize(12); setPdfTextColor(doc, card.tone === "orange" ? C.orange : card.tone === "amber" ? C.amber : card.tone === "red" ? C.red : card.tone === "green" ? C.green : C.charcoal);
   let val = String(card.value ?? ""); while (doc.getFontSize() > 7 && doc.getTextWidth(val) > w - 8) doc.setFontSize(doc.getFontSize() - 0.5);
   doc.text(fitPdfText(doc, val, w - 8), x + 4, y + 17.5);
   doc.setFont("Roboto", "normal"); doc.setFontSize(5.2); setPdfTextColor(doc, C.fresh); doc.text(fitPdfText(doc, card.note ?? "", w - 8), x + 4, y + 22.3);
@@ -411,6 +412,10 @@ export interface DebtReportData {
   totalSoon: number;
   totalOverdue: number;
   groups: DebtReportGroup[];
+  customerDeposits: CustomerDeposit[];
+  depositAllocations: DepositAllocation[];
+  records: SalesRecord[];
+  empMap: ReadonlyMap<string, Employee>;
 }
 
 export async function exportDebtReport(format: ExportFormat, d: DebtReportData) {
@@ -419,6 +424,39 @@ export async function exportDebtReport(format: ExportFormat, d: DebtReportData) 
   const debtTotals = reportGroups.reduce((a, g) => { g.rows.forEach((r) => { a.fresh = safeNumber(a.fresh + safeNumber(r.fresh)); a.soon = safeNumber(a.soon + safeNumber(r.soon)); a.overdue = safeNumber(a.overdue + safeNumber(r.overdue)); }); return a; }, { fresh: 0, soon: 0, overdue: 0 });
   const debt = safeNumber(debtTotals.fresh + debtTotals.soon + debtTotals.overdue);
   const pct = (v: number) => debt > 0 ? v / debt * 100 : 0;
+  const depositRows = d.customerDeposits.map((deposit) => {
+    const linkedAllocations = d.depositAllocations.filter((allocation) => allocation.deposit_id === deposit.id);
+    const linkedRecords = linkedAllocations
+      .map((allocation) => d.records.find((record) => record.id === allocation.sales_record_id))
+      .filter((record): record is SalesRecord => Boolean(record));
+    const amount = safeNumber(deposit.amount);
+    const refunded = safeNumber(deposit.refunded_amount);
+    const allocated = linkedAllocations.reduce((sum, allocation) => sum + safeNumber(allocation.applied_amount), 0);
+    const available = amount - refunded - allocated;
+    const staffName = (deposit.staff_id ? d.empMap.get(deposit.staff_id)?.full_name : undefined)
+      ?? linkedRecords.map((record) => d.empMap.get(record.employee_id)?.full_name).find(Boolean)
+      ?? "—";
+    const vouchers = [...new Set(linkedRecords.map((record) => record.voucher_no?.trim()).filter(Boolean))];
+    const note = deposit.note?.trim() ?? "";
+    return {
+      customer: deposit.customer_name?.trim() || "Khách hàng chưa đặt tên",
+      project: deposit.project_name?.trim() ?? "",
+      staffName,
+      amount,
+      refunded,
+      allocated,
+      available,
+      usedPct: amount > 0 ? allocated / amount * 100 : 0,
+      status: [vouchers.join(", "), note].filter(Boolean).join(" — ") || "Chưa liên kết phiếu",
+    };
+  }).sort((a, b) => b.available - a.available || b.amount - a.amount);
+  const depositTotals = depositRows.reduce((totals, row) => ({
+    amount: totals.amount + row.amount,
+    held: totals.held + row.amount - row.refunded,
+    refunded: totals.refunded + row.refunded,
+    allocated: totals.allocated + row.allocated,
+    available: totals.available + row.available,
+  }), { amount: 0, held: 0, refunded: 0, allocated: 0, available: 0 });
   const rows: string[][] = [];
   for (const g of reportGroups) {
     g.rows.forEach((r, i) => {
@@ -500,6 +538,9 @@ export async function exportDebtReport(format: ExportFormat, d: DebtReportData) 
   if(img)doc.addImage(img,"PNG",MARGIN+widths[0]+widths[1]+gap*2,chartY,widths[2],chartH);
   const totalEmp=empAging.reduce((a,e)=>a+e.total,0),largestEmp=empAging[0],largestCustomer=top[0];
   drawInsight(doc,"Điểm nhấn: "+(largestCustomer?shortenCustomerForChart(largestCustomer.customer)+" chiếm "+formatPercent(debtTotals.overdue>0?largestCustomer.overdue/debtTotals.overdue*100:0)+" nợ quá hạn":"không có khoản quá hạn")+" · "+(largestEmp?largestEmp.name+" đang nắm "+formatPercent(totalEmp?largestEmp.total/totalEmp*100:0)+" tổng công nợ":"chưa có công nợ")+"");
+  doc.setFont("Roboto", "normal"); doc.setFontSize(6.4); setPdfTextColor(doc, C.slate);
+  doc.setFillColor(...C.white); doc.setDrawColor(...C.border); doc.setLineWidth(0.25); doc.roundedRect(MARGIN, 190, CONTENT_W, 7, 1.5, 1.5, "FD");
+  doc.text(`Tiền cọc đang giữ: ${formatVND(depositTotals.held)} · Khả dụng: ${formatVND(depositTotals.available)} (xem trang cuối)`, MARGIN + 4, 194.6);
   doc.addPage();
   type DebtRowMeta={kind:"group"|"detail"|"subtotal"|"grand";amounts:number[]};
   const body:(string|{content:string;colSpan:number})[][]=[],meta:DebtRowMeta[]=[];
@@ -526,5 +567,88 @@ export async function exportDebtReport(format: ExportFormat, d: DebtReportData) 
     },
     didDrawCell:hook=>{if(hook.section==="body"&&meta[hook.row.index]?.kind==="group"&&hook.column.index===0){doc.setDrawColor(...C.orange);doc.setLineWidth(1);doc.line(hook.cell.x,hook.cell.y,hook.cell.x,hook.cell.y+hook.cell.height);}}
   });
-  doc.setPage(doc.getNumberOfPages());drawSignatures(doc,["Người lập biểu","Kế toán công nợ","Ban Giám Đốc"],title,d.scopeLabel,d.periodLabel,exportedAt);stampFooters(doc);doc.save("Bao-cao-cong-no-"+stamp()+".pdf");
+  const depositTitle = "BÁO CÁO QUẢN LÝ TIỀN CỌC KHÁCH HÀNG";
+  doc.addPage();
+  drawPageFrame(doc, depositTitle, d.scopeLabel, d.periodLabel, exportedAt, doc.getNumberOfPages());
+  const heldPct = depositTotals.amount > 0 ? depositTotals.allocated / depositTotals.amount * 100 : 0;
+  drawKpiCards(doc, [
+    { label: "Tổng tiền cọc đã nhận", value: formatVND(depositTotals.amount), note: "Tổng trước hoàn & cấn trừ", tone: "slate" },
+    { label: "Đã phân bổ / cấn trừ", value: formatVND(depositTotals.allocated), note: "Tỷ lệ trên tổng tiền cọc", tone: "orange", pill: formatPercent(heldPct) + " tổng cọc", pillTone: "orange" },
+    { label: "Đã hoàn khách", value: formatVND(depositTotals.refunded), note: "Tổng tiền đã hoàn", tone: "slate" },
+    { label: "Số dư cọc khả dụng", value: formatVND(depositTotals.available), note: "Chưa phân bổ / cấn trừ", tone: "green" },
+  ]);
+
+  type DepositMeta = { kind: "detail" | "empty" | "total"; customer?: string; project?: string; amounts?: number[] };
+  const depositBody: (string | { content: string; colSpan: number })[][] = [];
+  const depositMeta: DepositMeta[] = [];
+  if (depositRows.length === 0) {
+    depositBody.push([{ content: "Không có khoản tiền cọc nào trong phạm vi báo cáo.", colSpan: 8 }]);
+    depositMeta.push({ kind: "empty" });
+  } else {
+    depositRows.forEach((row) => {
+      depositBody.push([row.customer, row.staffName, formatVND(row.amount), formatVND(row.refunded), formatVND(row.allocated), formatVND(row.available), formatPercent(row.usedPct), row.status]);
+      depositMeta.push({ kind: "detail", customer: row.customer, project: row.project, amounts: [row.amount, row.refunded, row.allocated, row.available] });
+    });
+  }
+  depositBody.push(["TỔNG CỘNG", "", formatVND(depositTotals.amount), formatVND(depositTotals.refunded), formatVND(depositTotals.allocated), formatVND(depositTotals.available), formatPercent(depositTotals.amount > 0 ? depositTotals.allocated / depositTotals.amount * 100 : 0), ""]);
+  depositMeta.push({ kind: "total", amounts: [depositTotals.amount, depositTotals.refunded, depositTotals.allocated, depositTotals.available] });
+  const depositStartPage = doc.getNumberOfPages();
+  autoTable(doc, {
+    head: [["Khách hàng / Công trình", "NV phụ trách", "Tổng tiền cọc", "Đã hoàn", "Đã phân bổ", "Số dư khả dụng", "Tỷ lệ đã dùng", "Phiếu liên kết / Trạng thái"]],
+    body: depositBody,
+    tableWidth: CONTENT_W,
+    margin: { left: MARGIN, right: MARGIN, top: 62, bottom: 29 },
+    rowPageBreak: "avoid",
+    styles: { font: "Roboto", fontSize: 5.8, textColor: C.charcoal, lineColor: C.border, lineWidth: 0.2, cellPadding: 1.7, valign: "middle", overflow: "linebreak", minCellHeight: 10 },
+    headStyles: { font: "Roboto", fontStyle: "bold", fontSize: 5.8, fillColor: C.charcoal, textColor: C.white, minCellHeight: 9, halign: "right" },
+    columnStyles: {
+      0: { cellWidth: 56, halign: "left" }, 1: { cellWidth: 27, halign: "left" },
+      2: { cellWidth: 31, halign: "right" }, 3: { cellWidth: 25, halign: "right" },
+      4: { cellWidth: 28, halign: "right" }, 5: { cellWidth: 31, halign: "right" },
+      6: { cellWidth: 20, halign: "right" }, 7: { cellWidth: 55, halign: "left" },
+    },
+    willDrawPage: (hook) => {
+      if (hook.pageNumber > depositStartPage) drawPageFrame(doc, depositTitle, d.scopeLabel, d.periodLabel, exportedAt, hook.pageNumber);
+    },
+    didParseCell: (hook) => {
+      if (hook.section === "head" && (hook.column.index < 2 || hook.column.index === 7)) hook.cell.styles.halign = "left";
+      if (hook.section !== "body") return;
+      const meta = depositMeta[hook.row.index];
+      if (!meta) return;
+      if (meta.kind === "total") { hook.cell.styles.fillColor = [244, 244, 245]; hook.cell.styles.fontStyle = "bold"; }
+      if (meta.kind === "empty") { hook.cell.styles.halign = "center"; hook.cell.styles.textColor = C.fresh; }
+      if (meta.kind === "detail" && hook.column.index === 0) hook.cell.text = [""];
+      if (hook.column.index >= 2 && hook.column.index <= 5) {
+        if (meta.amounts?.[hook.column.index - 2] === 0) hook.cell.styles.textColor = C.muted;
+        if (hook.column.index === 5) hook.cell.styles.fontStyle = "bold";
+      }
+    },
+    didDrawCell: (hook) => {
+      const meta = depositMeta[hook.row.index];
+      if (hook.section !== "body" || meta?.kind !== "detail" || hook.column.index !== 0) return;
+      const x = hook.cell.x + 1.7, y = hook.cell.y;
+      doc.setFont("Roboto", "bold"); doc.setFontSize(5.8); setPdfTextColor(doc, C.charcoal);
+      doc.text(fitPdfText(doc, meta.customer ?? "", hook.cell.width - 3.4), x, y + 4.1);
+      doc.setFont("Roboto", "normal"); doc.setFontSize(5.1); setPdfTextColor(doc, C.fresh);
+      doc.text(fitPdfText(doc, meta.project || "—", hook.cell.width - 3.4), x, y + 7.6);
+    },
+  });
+
+  let depositFinalY = (doc as PdfDocWithTable).lastAutoTable?.finalY ?? 62;
+  if (depositFinalY > 161) {
+    doc.addPage();
+    drawPageFrame(doc, depositTitle, d.scopeLabel, d.periodLabel, exportedAt, doc.getNumberOfPages());
+    depositFinalY = 32;
+  }
+  doc.setFont("Roboto", "normal"); doc.setFontSize(6); setPdfTextColor(doc, C.fresh);
+  doc.text("Tiền cọc được theo dõi riêng với công nợ phải thu và chỉ giảm công nợ khi được phân bổ / cấn trừ.", MARGIN, depositFinalY + 6);
+  const roles = ["Người lập biểu", "Kế toán công nợ", "Ban Giám Đốc"];
+  const signatureGap = 8, signatureW = (CONTENT_W - signatureGap * (roles.length - 1)) / roles.length;
+  roles.forEach((role, index) => {
+    const x = MARGIN + index * (signatureW + signatureGap);
+    doc.setFont("Roboto", "bold"); doc.setFontSize(6.8); setPdfTextColor(doc, C.charcoal);
+    doc.text(role, x + signatureW / 2, 172, { align: "center", maxWidth: signatureW });
+    doc.setDrawColor(...C.muted); doc.setLineWidth(0.25); doc.line(x + 4, 191, x + signatureW - 4, 191);
+  });
+  stampFooters(doc); doc.save("Bao-cao-cong-no-"+stamp()+".pdf");
 }
