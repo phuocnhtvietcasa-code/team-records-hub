@@ -1,5 +1,5 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useMemo, useState } from "react";
 import { toast } from "sonner";
 import { ArrowDown, ArrowUp, ArrowUpDown, CheckCircle2, Download, FileSpreadsheet, Hourglass, Search, Trash2, TriangleAlert } from "lucide-react";
@@ -12,7 +12,8 @@ import { Input } from "@/components/ui/input";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Checkbox } from "@/components/ui/checkbox";
 import { AlertDialog, AlertDialogContent, AlertDialogHeader, AlertDialogTitle, AlertDialogDescription, AlertDialogFooter, AlertDialogCancel } from "@/components/ui/alert-dialog";
-import { replaceDepositAllocations, useMe, type SalesRecord } from "@/lib/data";
+import { replaceDepositAllocations, useMe, depositAllocationsQuery, type SalesRecord } from "@/lib/data";
+import { debtDetailRemaining } from "@/lib/debt-details";
 import { depositErrorMessage } from "@/lib/deposit-errors";
 import { useFilteredRecords } from "@/lib/use-filtered";
 import {
@@ -25,7 +26,6 @@ import {
   netRevenue,
   companyRevenue,
   canWriteEmployeeRecord,
-  remainingDebt,
   type DebtStatus,
   type Nature,
 } from "@/lib/finance";
@@ -49,6 +49,8 @@ type SortDirection = "asc" | "desc";
 
 export function PhieuPage() {
   const qc = useQueryClient();
+  const allocationsQuery = useQuery(depositAllocationsQuery);
+  const allocations = allocationsQuery.data ?? [];
   const { canManage, canWrite, isAdmin, me, role } = useMe();
   // listAllInPeriod: trọn kỳ đang lọc, gồm cả phiếu có ngày ghi nhận sau hôm nay (nhập trước).
   const { listAllInPeriod: filtered, listEmployees, employees, empMap, today } = useFilteredRecords();
@@ -198,7 +200,7 @@ export function PhieuPage() {
       "DT thuần công ty": companyRevenue(r),
       "Công nợ": r.gross,
       "Tiền cọc": r.deposit,
-      "Công nợ còn lại": remainingDebt(r),
+      "Công nợ còn lại": debtDetailRemaining(r, allocations),
       "Hạn thanh toán": formatDateVN(r.due_date),
       "Trạng thái": DEBT_STATUS_LABELS[r.debt_status as DebtStatus] ?? r.debt_status,
       "Số ngày nợ": daysOwed(r, today) ?? "",
@@ -284,7 +286,7 @@ export function PhieuPage() {
                       <td className="pr-3 text-right">{formatVND(r.gross)}</td>
                       <td className="pr-3 text-right">{formatVND(netRevenue(r))}</td>
                       <td className="pr-3 text-right">{formatVND(companyRevenue(r))}</td>
-                      <td className="pr-3 text-right font-medium">{formatVND(remainingDebt(r))}</td>
+                      <td className="pr-3 text-right font-medium">{formatVND(debtDetailRemaining(r, allocations))}</td>
                       <td className="pr-3">{DEBT_STATUS_LABELS[r.debt_status as DebtStatus]}</td>
                       <td className="pr-3">{days === null ? "—" : `${days} ngày`}</td>
                       <td>
